@@ -1,0 +1,892 @@
+/* =====================================================================
+   Madera CWP — control de estibas de roble y teca
+   App web estática (celular y PC) sobre Supabase.
+   ===================================================================== */
+'use strict';
+const C = window.CONFIG;
+const sb = supabase.createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY);
+const $app = document.getElementById('app');
+let PERFIL = null;
+let CACHE = {};
+
+/* ---------- utilidades ---------- */
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = (n, d = 0) => n == null || n === '' ? '' : Number(n).toLocaleString('es-CO', {maximumFractionDigits: d});
+const pesos = n => '$' + num(n);
+const fecha = s => s ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(s) ? s + 'T12:00' : s).toLocaleDateString('es-CO', {day:'2-digit', month:'short', year:'numeric'}) : '';
+const fechaHora = s => s ? new Date(s).toLocaleString('es-CO', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'}) : '';
+const dias = s => s ? Math.floor((Date.now() - new Date(s).getTime()) / 86400000) : '';
+const ahoraLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+const aISO = v => v ? new Date(v).toISOString() : new Date().toISOString();
+const val = id => { const e = document.getElementById(id); return e ? e.value.trim() : ''; };
+const numVal = id => { const v = val(id).replace(',', '.'); return v === '' ? null : Number(v); };
+const hoy0 = () => { const d = new Date(); d.setHours(0,0,0,0); return d.toISOString(); };
+const ESPESORES = [1, 1.5, 2, 2.5];
+const LARGOS = [3, 4, 5, 6, 7, 8, 9, 10];
+const CLIENTES = ['MUEBLES TAMARA', 'INDUSTRIAS METALMAD', 'ARTECOSTA', 'MUEBLES Y AMBIENTES', 'CESMAR', 'TUCURINCA', 'CASTOR'];
+const ROLES = {ADMIN:'Administración', RECEPCION:'Recepción', COMPRAS:'Compras', SECADO:'Secado (Macondo)',
+               ALMACEN_B9:'Bodega 9', PRODUCCION:'Producción', MONTACARGAS:'Montacargas'};
+const ESTADOS = {HUMEDA:'Húmeda – por liquidar', AUTORIZADA:'Húmeda – lista para Macondo', EN_TRANSITO:'En camino a Macondo',
+  EN_MACONDO:'En Macondo', EN_HORNO:'En horno', SECA_MACONDO:'Seca en Macondo', EN_B9:'En bodega 9', AGOTADA:'Agotada'};
+
+function toast(msg, tipo = 'ok', ms = 4500) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.className = tipo; t.style.display = 'block';
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', ms);
+}
+async function q(p) {
+  const {data, error} = await p;
+  if (error) { toast(error.message, 'error', 7000); throw error; }
+  return data;
+}
+const rpc = (fn, args) => q(sb.rpc(fn, args));
+async function todo(tabla, select = '*', mod = x => x) {
+  let out = [];
+  for (let i = 0; ; i += 1000) {
+    const data = await q(mod(sb.from(tabla).select(select)).range(i, i + 999));
+    out = out.concat(data);
+    if (data.length < 1000) break;
+  }
+  return out;
+}
+function abrirModal(html) { document.getElementById('modalCuerpo').innerHTML = html; document.getElementById('modal').classList.remove('oculto'); }
+function cerrarModal() { document.getElementById('modal').classList.add('oculto'); document.getElementById('modalCuerpo').innerHTML = ''; }
+document.getElementById('modal').addEventListener('click', e => { if (e.target.id === 'modal') cerrarModal(); });
+
+function ocupado(btn, si) { if (!btn) return; btn.disabled = si; if (si) { btn.dataset.t = btn.textContent; btn.textContent = 'Guardando…'; } else if (btn.dataset.t) btn.textContent = btn.dataset.t; }
+async function conBoton(btn, fn) { ocupado(btn, true); try { await fn(); } catch (e) { console.error(e); } finally { ocupado(btn, false); } }
+
+/* Acciones por delegación: <button data-acc="nombre" data-x="..."> */
+const ACC = {};
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-acc]');
+  if (!el) return;
+  const f = ACC[el.dataset.acc];
+  if (f) { e.preventDefault(); f(el, e); }
+});
+
+function pestanas(lista, activa, prefijo) {
+  return `<div class="pestanas">${lista.map(([id, txt]) =>
+    `<button class="${id === activa ? 'activo' : ''}" data-acc="ir" data-ruta="${prefijo}/${id}">${txt}</button>`).join('')}</div>`;
+}
+function opciones(id, valores, activo, sufijo = '') {
+  return `<div class="opciones" id="${id}">${valores.map(v =>
+    `<button type="button" class="${String(v) === String(activo) ? 'activo' : ''}" data-acc="opcion" data-grupo="${id}" data-v="${v}">${v}${sufijo}</button>`).join('')}</div>`;
+}
+ACC.opcion = el => {
+  document.querySelectorAll(`#${el.dataset.grupo} button`).forEach(b => b.classList.toggle('activo', b === el));
+  document.getElementById(el.dataset.grupo).dataset.valor = el.dataset.v;
+  document.getElementById(el.dataset.grupo).dispatchEvent(new Event('cambio'));
+};
+const opcionVal = id => document.getElementById(id)?.dataset.valor ?? document.querySelector(`#${id} .activo`)?.dataset.v ?? null;
+const chip = s => `<span class="chip ${esc(s)}">${esc(s)}</span>`;
+
+/* ---------- escáner de código de barras ---------- */
+function escanear() {
+  return new Promise(resolve => {
+    abrirModal(`<h3>Apunte la cámara al código de la estiba</h3><p class="nota">La etiqueta está en el centro del costado izquierdo.</p>
+      <div id="lector"></div><button class="boton sec" id="cancelarLector">Cancelar</button>`);
+    let listo = false;
+    const lector = new Html5Qrcode('lector');
+    const fin = v => {
+      if (listo) return; listo = true;
+      lector.stop().catch(() => {}).finally(() => { cerrarModal(); resolve(v); });
+    };
+    document.getElementById('cancelarLector').onclick = () => fin(null);
+    lector.start({facingMode: 'environment'}, {fps: 10, qrbox: {width: 280, height: 140}},
+      txt => fin(txt.trim().toUpperCase()), () => {})
+      .catch(err => { listo = true; cerrarModal(); toast('No se pudo abrir la cámara: ' + err, 'error'); resolve(null); });
+  });
+}
+
+/* ---------- fotos e impresión ---------- */
+async function comprimir(file) {
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.75));
+}
+async function subirFoto(inputId, carpeta) {
+  const f = document.getElementById(inputId)?.files?.[0];
+  if (!f) return null;
+  const ruta = `${carpeta}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`;
+  await q(sb.storage.from('soportes').upload(ruta, await comprimir(f), {contentType: 'image/jpeg'}));
+  return ruta;
+}
+async function verFoto(ruta) {
+  const d = await q(sb.storage.from('soportes').createSignedUrl(ruta, 600));
+  window.open(d.signedUrl, '_blank');
+}
+ACC.verFoto = el => verFoto(el.dataset.ruta);
+
+function imprimir(titulo, cuerpo, css = '') {
+  const w = window.open('', '_blank');
+  if (!w) { toast('Permita las ventanas emergentes para imprimir', 'alerta'); return; }
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(titulo)}</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body{font-family:Arial,sans-serif;margin:16px;color:#111}table{border-collapse:collapse;width:100%}
+    td,th{border:1px solid #999;padding:6px;font-size:13px;text-align:left}h1{font-size:20px}${css}</style></head>
+    <body>${cuerpo}<script>setTimeout(()=>print(),400)<\/script></body></html>`);
+  w.document.close();
+}
+function barrasSVG(codigo) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  JsBarcode(s, codigo, {format: 'CODE128', width: 2.4, height: 70, fontSize: 22, margin: 4});
+  return s.outerHTML;
+}
+function imprimirEtiqueta(e) {
+  imprimir('Etiqueta ' + e.codigo, `<div class="et">
+    <div class="cod">${esc(e.codigo)}</div>${barrasSVG(e.codigo)}
+    <div class="dat"><b>${esc(e.especie)}</b> · ${num(e.espesor, 2)}" · ${num(e.largo, 1)} pies · ${num(e.tablas)} tablas · <b>${num(e.pies)} pies</b></div>
+    <div class="dat">${esc(e.proveedor)} · ${fecha(e.fecha)}</div>
+    <div class="ley">PEGAR EN EL CENTRO DEL COSTADO IZQUIERDO DE LA ESTIBA</div></div>`,
+    `@page{size:100mm 50mm;margin:2mm}body{margin:0}.et{width:96mm;text-align:center}.cod{font-size:28px;font-weight:800}
+     .et svg{width:90mm;height:auto}.dat{font-size:12px}.ley{font-size:9px;font-weight:700;margin-top:2px}`);
+}
+function whatsapp(texto) { window.open('https://wa.me/?text=' + encodeURIComponent(texto), '_blank'); }
+
+/* ---------- datos maestros (en memoria) ---------- */
+async function maestros(forzar = false) {
+  if (CACHE.maestros && !forzar) return CACHE.maestros;
+  const [especies, proveedores, precios, parametros] = await Promise.all([
+    q(sb.from('especie').select('*').order('especie_id')),
+    q(sb.from('proveedor').select('*').order('nombre')),
+    q(sb.from('precio_madera').select('*')),
+    q(sb.from('parametro').select('*')),
+  ]);
+  const par = Object.fromEntries(parametros.map(p => [p.clave, p.valor]));
+  CACHE.maestros = {especies, proveedores, precios, par,
+    especieId: n => especies.find(e => e.nombre === n)?.especie_id,
+    especieNom: id => especies.find(e => e.especie_id === id)?.nombre};
+  return CACHE.maestros;
+}
+function precioLista(m, proveedorId, especieId, espesor, largo) {
+  const hoy = new Date().toISOString().slice(0, 10);
+  const c = m.precios.filter(p => (p.proveedor_id === proveedorId || p.proveedor_id == null) && p.especie_id === especieId
+    && Number(p.espesor_pulg) === Number(espesor) && Number(largo) >= Number(p.largo_min) && Number(largo) <= Number(p.largo_max)
+    && p.vigente_desde <= hoy);
+  c.sort((a, b) => (a.proveedor_id == null) - (b.proveedor_id == null) || (b.vigente_desde > a.vigente_desde ? 1 : -1));
+  return c[0] ? Number(c[0].precio_pie) : null;
+}
+
+/* =====================================================================
+   ACCESO
+   ===================================================================== */
+const emailDe = u => u.trim().toLowerCase().replace(/\s+/g, '.') + '@' + C.DOMINIO_USUARIOS;
+
+function vistaLogin(registro = false) {
+  document.getElementById('titulo').textContent = 'Madera CWP';
+  $app.innerHTML = `<div class="acceso tarjeta"><div class="logo">🪵</div>
+    <h2 style="text-align:center">${registro ? 'Crear mi usuario' : 'Ingresar'}</h2>
+    ${registro ? `<label>Nombre completo</label><input id="lNombre" autocomplete="name">` : ''}
+    <label>Usuario</label><input id="lUsuario" autocapitalize="none" autocomplete="username" placeholder="ej. juan.perez">
+    <label>Contraseña</label><input id="lClave" type="password" autocomplete="${registro ? 'new-password' : 'current-password'}">
+    <button class="boton" data-acc="${registro ? 'registrar' : 'entrar'}">${registro ? 'Crear usuario' : 'Entrar'}</button>
+    <button class="boton sec" data-acc="${registro ? 'irLogin' : 'irRegistro'}">${registro ? 'Ya tengo usuario' : 'Es mi primera vez: crear usuario'}</button>
+    ${registro ? '<p class="nota">Después de crearlo, la administradora debe asignarle su rol para que pueda trabajar.</p>' : ''}</div>`;
+}
+ACC.irRegistro = () => vistaLogin(true);
+ACC.irLogin = () => vistaLogin(false);
+ACC.entrar = btn => conBoton(btn, async () => {
+  if (!val('lUsuario') || !val('lClave')) return toast('Escriba usuario y contraseña', 'alerta');
+  const {error} = await sb.auth.signInWithPassword({email: emailDe(val('lUsuario')), password: val('lClave')});
+  if (error) return toast('Usuario o contraseña incorrectos', 'error');
+  await iniciar();
+});
+ACC.registrar = btn => conBoton(btn, async () => {
+  if (!val('lNombre') || !val('lUsuario')) return toast('Escriba su nombre y un usuario', 'alerta');
+  if (val('lClave').length < 6) return toast('La contraseña debe tener mínimo 6 caracteres', 'alerta');
+  const {error} = await sb.auth.signUp({email: emailDe(val('lUsuario')), password: val('lClave'),
+    options: {data: {nombre: val('lNombre')}}});
+  if (error) return toast(error.message.includes('registered') ? 'Ese usuario ya existe' : error.message, 'error');
+  await iniciar();
+});
+document.getElementById('btnSalir').onclick = async () => { await sb.auth.signOut(); PERFIL = null; CACHE = {}; location.hash = ''; vistaLogin(); };
+document.getElementById('btnInicio').onclick = () => { location.hash = '#/'; };
+
+async function iniciar() {
+  const {data: {session}} = await sb.auth.getSession();
+  if (!session) return vistaLogin();
+  const {data} = await sb.from('perfiles').select('*').eq('id', session.user.id).maybeSingle();
+  PERFIL = data;
+  if (!PERFIL || !PERFIL.rol || !PERFIL.activo) {
+    $app.innerHTML = `<div class="acceso tarjeta"><div class="logo">⏳</div><h2 style="text-align:center">Usuario pendiente</h2>
+      <p>Hola ${esc(PERFIL?.nombre || '')}. Su usuario <b>${esc(PERFIL?.usuario || '')}</b> está creado, pero todavía no tiene rol asignado
+      ${PERFIL && !PERFIL.activo ? '(o fue desactivado)' : ''}.</p><p>Pida a la administradora que le asigne su rol y vuelva a entrar.</p>
+      <button class="boton" data-acc="recargar">Ya me asignaron, entrar</button></div>`;
+    return;
+  }
+  rutear();
+}
+ACC.recargar = () => iniciar();
+
+/* =====================================================================
+   MENÚ Y RUTAS
+   ===================================================================== */
+const TODOS = Object.keys(ROLES);
+const MODULOS = [
+  {id: 'panel', nombre: 'Panel y semáforos', icono: '📊', roles: ['ADMIN'], f: vPanel},
+  {id: 'recepcion', nombre: 'Recibir madera', icono: '🪵', roles: ['RECEPCION'], f: vRecepcion},
+  {id: 'despacho', nombre: 'Despachar a Macondo', icono: '🚚', roles: ['RECEPCION', 'SECADO'], f: vDespacho},
+  {id: 'compras', nombre: 'Liquidaciones', icono: '💵', roles: ['COMPRAS'], f: vCompras},
+  {id: 'secado', nombre: 'Secado (Macondo)', icono: '🔥', roles: ['SECADO'], f: vSecado},
+  {id: 'b9', nombre: 'Bodega 9', icono: '🏭', roles: ['ALMACEN_B9'], f: vB9},
+  {id: 'produccion', nombre: 'Producción', icono: '📋', roles: ['PRODUCCION'], f: vProduccion},
+  {id: 'entregas', nombre: 'Entregas montacargas', icono: '🚜', roles: ['MONTACARGAS', 'ALMACEN_B9'], f: vEntregas},
+  {id: 'traza', nombre: 'Buscar estiba', icono: '🔎', roles: TODOS, f: vTraza},
+  {id: 'config', nombre: 'Configuración', icono: '⚙️', roles: ['ADMIN'], f: vConfig},
+];
+const puede = m => PERFIL && (PERFIL.rol === 'ADMIN' || m.roles.includes(PERFIL.rol));
+ACC.ir = el => { location.hash = '#/' + el.dataset.ruta; };
+window.addEventListener('hashchange', () => PERFIL && rutear());
+
+async function rutear() {
+  const [mod, sub, extra] = location.hash.replace(/^#\/?/, '').split('/');
+  const m = MODULOS.find(x => x.id === mod);
+  window.scrollTo(0, 0);
+  if (!document.getElementById('lector')) cerrarModal();
+  if (!m || !puede(m)) {
+    const mios = MODULOS.filter(puede);
+    if (mios.length === 2 && !mod) { location.hash = '#/' + mios[0].id; return; }
+    document.getElementById('titulo').textContent = 'Madera CWP';
+    $app.innerHTML = `<p class="nota">${esc(PERFIL.nombre)} · ${esc(ROLES[PERFIL.rol])}</p>
+      <div class="mosaico">${mios.map(x => `<button data-acc="ir" data-ruta="${x.id}"><span>${x.icono}</span>${x.nombre}</button>`).join('')}</div>`;
+    return;
+  }
+  document.getElementById('titulo').textContent = m.nombre;
+  $app.innerHTML = '<p class="cargando">Cargando…</p>';
+  try { await m.f(sub, extra); } catch (e) { console.error(e); $app.innerHTML = `<div class="aviso rojo">No se pudo cargar: ${esc(e.message || e)}</div>`; }
+}
+
+/* =====================================================================
+   RECEPCIÓN
+   ===================================================================== */
+async function vRecepcion(sub = 'recibir') {
+  const t = pestanas([['recibir', 'Recibir estiba'], ['hoy', 'Recibidas hoy']], sub, 'recepcion');
+  if (sub === 'hoy') return vRecibidasHoy(t);
+  const m = await maestros(true);
+  const provs = m.proveedores.filter(p => p.activo && p.nombre !== 'DEVOLUCIONES PRODUCCION');
+  $app.innerHTML = t + `<div class="tarjeta">
+    <label>Proveedor</label>
+    <div class="fila"><select id="rProv"><option value="">— Seleccione —</option>${provs.map(p => `<option value="${p.proveedor_id}">${esc(p.nombre)}</option>`).join('')}</select>
+    <button class="boton sec chico" style="flex:0 0 auto" data-acc="nuevoProveedor">+ Nuevo</button></div>
+    <label>Especie</label>${opciones('rEsp', m.especies.map(e => e.nombre), 'ROBLE')}
+    <label>Espesor (pulgadas)</label>${opciones('rEspesor', ESPESORES, '', '"')}
+    <label>Largo (pies)</label>${opciones('rLargo', LARGOS, '')}
+    <div class="fila"><div><label>N.º de tablas</label><input id="rTablas" inputmode="numeric"></div>
+    <div><label>Pies medidos</label><input id="rPies" inputmode="decimal"></div></div>
+    <div id="rPrecio" class="aviso amarillo">Seleccione proveedor, espesor y largo para ver el precio.</div>
+    <div id="rNegociado" class="oculto"><label>Precio negociado por pie (compra puntual)</label><input id="rPrecioNeg" inputmode="numeric"></div>
+    <label>Observaciones</label><input id="rObs">
+    <button class="boton" data-acc="registrarEstiba">Registrar y generar código</button></div>`;
+  const recalcular = () => {
+    const prov = Number(val('rProv')), esp = m.especieId(opcionVal('rEsp')), espe = opcionVal('rEspesor'), lar = opcionVal('rLargo');
+    const pies = numVal('rPies'), box = document.getElementById('rPrecio'), neg = document.getElementById('rNegociado');
+    if (!prov || !espe || !lar) { box.className = 'aviso amarillo'; box.textContent = 'Seleccione proveedor, espesor y largo para ver el precio.'; neg.classList.add('oculto'); return; }
+    const p = precioLista(m, prov, esp, espe, lar);
+    CACHE.precioActual = p;
+    if (p) {
+      neg.classList.add('oculto');
+      box.className = 'aviso verde';
+      box.textContent = `Precio de lista: ${pesos(p)} por pie${pies ? ' · Valor estimado: ' + pesos(Math.round(p * pies)) : ''}`;
+    } else {
+      neg.classList.remove('oculto');
+      const pn = numVal('rPrecioNeg');
+      box.className = 'aviso amarillo';
+      box.textContent = 'Este proveedor no tiene precio de lista para esa medida. Escriba el precio negociado.' + (pn && pies ? ' Valor estimado: ' + pesos(Math.round(pn * pies)) : '');
+    }
+  };
+  ['rProv', 'rPies', 'rPrecioNeg'].forEach(id => document.getElementById(id).addEventListener('input', recalcular));
+  ['rEsp', 'rEspesor', 'rLargo'].forEach(id => document.getElementById(id).addEventListener('cambio', recalcular));
+}
+ACC.nuevoProveedor = () => {
+  abrirModal(`<h3>Nuevo proveedor (compra puntual)</h3><label>Nombre</label><input id="npNombre">
+    <label>NIT o cédula</label><input id="npNit"><label>Teléfono</label><input id="npTel" inputmode="tel">
+    <button class="boton" data-acc="guardarProveedorNuevo">Guardar</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+};
+ACC.cerrar = () => cerrarModal();
+ACC.guardarProveedorNuevo = btn => conBoton(btn, async () => {
+  if (!val('npNombre')) return toast('Escriba el nombre', 'alerta');
+  const d = await q(sb.from('proveedor').insert({nombre: val('npNombre').toUpperCase(), nit: val('npNit') || null, telefono: val('npTel') || null}).select().single());
+  cerrarModal(); toast('Proveedor creado'); await vRecepcion('recibir');
+  document.getElementById('rProv').value = d.proveedor_id;
+  document.getElementById('rProv').dispatchEvent(new Event('input'));
+});
+ACC.registrarEstiba = btn => conBoton(btn, async () => {
+  const m = await maestros();
+  const prov = Number(val('rProv')), esp = opcionVal('rEsp'), espe = opcionVal('rEspesor'), lar = opcionVal('rLargo');
+  const tablas = numVal('rTablas'), pies = numVal('rPies'), neg = numVal('rPrecioNeg');
+  if (!prov || !espe || !lar || !tablas || !pies) return toast('Complete proveedor, espesor, largo, tablas y pies', 'alerta');
+  const lista = precioLista(m, prov, m.especieId(esp), espe, lar);
+  if (!lista && !neg) return toast('Escriba el precio negociado', 'alerta');
+  const codigo = await rpc('fn_registrar_estiba', {p_proveedor: prov, p_especie: esp, p_espesor: Number(espe), p_largo: Number(lar),
+    p_tablas: tablas, p_pies: pies, p_usuario: PERFIL.usuario_id, p_obs: val('rObs') || null, p_origen: 'COMPRA_HUMEDA',
+    p_precio_negociado: lista ? null : neg});
+  const et = {codigo, especie: esp, espesor: espe, largo: lar, tablas, pies, proveedor: m.proveedores.find(p => p.proveedor_id === prov)?.nombre, fecha: new Date()};
+  CACHE.ultimaEtiqueta = et;
+  abrirModal(`<p class="nota" style="text-align:center">Estiba registrada</p><div class="codigo">${esc(codigo)}</div>
+    <p style="text-align:center">${esc(esp)} · ${espe}" · ${lar} pies · ${tablas} tablas · ${num(pies)} pies</p>
+    <div class="aviso amarillo">Pegue la etiqueta en el <b>centro del costado izquierdo</b> de la estiba.</div>
+    <button class="boton" data-acc="imprimirUltima">🖨️ Imprimir etiqueta</button>
+    <button class="boton sec" data-acc="otraEstiba">Registrar otra estiba</button>`);
+});
+ACC.imprimirUltima = () => imprimirEtiqueta(CACHE.ultimaEtiqueta);
+ACC.otraEstiba = () => { cerrarModal(); vRecepcion('recibir'); };
+
+async function vRecibidasHoy(t) {
+  const d = await q(sb.from('estiba').select('codigo,espesor_pulg,largo_pies,num_tablas,pies_humedos,precio_pie,valor_compra,fecha_recepcion,proveedor(nombre),especie(nombre)')
+    .gte('fecha_recepcion', hoy0()).order('fecha_recepcion', {ascending: false}));
+  CACHE.hoy = d;
+  $app.innerHTML = t + `<p class="nota">${d.length} estibas · ${num(d.reduce((s, x) => s + Number(x.pies_humedos), 0))} pies</p>
+    <ul class="lista">${d.map((x, i) => `<li><div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" × ${num(x.largo_pies, 1)}'<br>
+    <span class="nota">${esc(x.proveedor.nombre)} · ${num(x.num_tablas)} tablas · ${num(x.pies_humedos)} pies · ${pesos(x.valor_compra)}</span></div>
+    <button class="boton sec chico" data-acc="reimprimir" data-i="${i}">🖨️</button></li>`).join('') || '<li>Sin estibas hoy</li>'}</ul>`;
+}
+ACC.reimprimir = el => { const x = CACHE.hoy[el.dataset.i];
+  imprimirEtiqueta({codigo: x.codigo, especie: x.especie.nombre, espesor: x.espesor_pulg, largo: x.largo_pies, tablas: x.num_tablas, pies: x.pies_humedos, proveedor: x.proveedor.nombre, fecha: x.fecha_recepcion}); };
+
+/* =====================================================================
+   DESPACHO HÚMEDO A MACONDO
+   ===================================================================== */
+async function vDespacho(sub = 'nuevo') {
+  const t = pestanas([['nuevo', 'Nuevo despacho'], ['remisiones', 'Remisiones']], sub, 'despacho');
+  if (sub === 'remisiones') {
+    const r = await q(sb.from('remision_macondo').select('remision_id,consecutivo,fecha_despacho,placa,conductor,firmado_por,fecha_firma,remision_macondo_detalle(estiba_id)')
+      .neq('conductor', 'MIGRACION').order('remision_id', {ascending: false}).limit(40));
+    $app.innerHTML = t + `<ul class="lista">${r.map(x => `<li><div class="crece"><b>Remisión ${x.consecutivo}</b> · ${fechaHora(x.fecha_despacho)}<br>
+      <span class="nota">${x.remision_macondo_detalle.length} estibas · ${esc(x.placa || '')} ${esc(x.conductor || '')}</span><br>
+      ${x.fecha_firma ? `<span class="chip VERDE">Recibida: ${esc(x.firmado_por)}</span>` : '<span class="chip AMARILLO">Sin confirmar</span>'}</div>
+      <button class="boton sec chico" data-acc="verRemision" data-id="${x.remision_id}">Ver</button></li>`).join('') || '<li>Sin remisiones</li>'}</ul>`;
+    return;
+  }
+  const d = await q(sb.from('estiba').select('codigo,espesor_pulg,largo_pies,pies_humedos,fecha_recepcion,proveedor(nombre),especie(nombre)')
+    .eq('estado', 'AUTORIZADA').order('fecha_recepcion'));
+  $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Estibas húmedas autorizadas, listas para enviar (las más viejas primero).</p>
+    <button class="boton azul" data-acc="escanearDespacho">📷 Escanear estiba</button>
+    <p id="dResumen" class="aviso verde">0 estibas seleccionadas</p>
+    <ul class="lista">${d.map(x => `<li><input type="checkbox" class="dSel" value="${esc(x.codigo)}" data-pies="${x.pies_humedos}">
+      <div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" × ${num(x.largo_pies, 1)}' · ${num(x.pies_humedos)} pies<br>
+      <span class="nota">${esc(x.proveedor.nombre)} · hace ${dias(x.fecha_recepcion)} días</span></div></li>`).join('') || '<li>No hay estibas autorizadas pendientes</li>'}</ul>
+    <div class="fila"><div><label>Placa</label><input id="dPlaca" autocapitalize="characters"></div><div><label>Conductor</label><input id="dConductor"></div></div>
+    <button class="boton" data-acc="crearDespacho">Generar remisión</button></div>`;
+  const resumen = () => {
+    const s = [...document.querySelectorAll('.dSel:checked')];
+    document.getElementById('dResumen').textContent = `${s.length} estibas seleccionadas · ${num(s.reduce((a, c) => a + Number(c.dataset.pies), 0))} pies`;
+  };
+  document.querySelectorAll('.dSel').forEach(c => c.addEventListener('change', resumen));
+  CACHE.resumenDespacho = resumen;
+}
+ACC.escanearDespacho = async () => {
+  const c = await escanear(); if (!c) return;
+  const box = [...document.querySelectorAll('.dSel')].find(x => x.value === c);
+  if (!box) return toast(`La estiba ${c} no está en la lista de autorizadas`, 'error');
+  box.checked = true; CACHE.resumenDespacho(); toast(`${c} agregada`);
+};
+ACC.crearDespacho = btn => conBoton(btn, async () => {
+  const cods = [...document.querySelectorAll('.dSel:checked')].map(x => x.value);
+  if (!cods.length) return toast('Seleccione al menos una estiba', 'alerta');
+  const id = await rpc('fn_despachar_macondo', {p_codigos: cods, p_placa: val('dPlaca') || null, p_conductor: val('dConductor') || null});
+  toast('Remisión generada'); await mostrarRemision(id); vDespacho('nuevo');
+});
+ACC.verRemision = el => mostrarRemision(Number(el.dataset.id));
+async function mostrarRemision(id) {
+  const r = await q(sb.from('remision_macondo').select('*,remision_macondo_detalle(estiba(codigo,espesor_pulg,largo_pies,num_tablas,pies_humedos,especie(nombre)))').eq('remision_id', id).single());
+  const est = r.remision_macondo_detalle.map(x => x.estiba);
+  const total = est.reduce((s, e) => s + Number(e.pies_humedos), 0);
+  CACHE.remision = {r, est, total};
+  abrirModal(`<h3>Remisión ${r.consecutivo} – CWP → Macondo</h3><p>${fechaHora(r.fecha_despacho)} · ${est.length} estibas · <b>${num(total)} pies</b></p>
+    <div class="desliza"><table class="tabla"><tr><th>Código</th><th>Especie</th><th>Esp.</th><th>Largo</th><th>Pies</th></tr>
+    ${est.map(e => `<tr><td>${esc(e.codigo)}</td><td>${esc(e.especie.nombre)}</td><td>${num(e.espesor_pulg, 2)}"</td><td>${num(e.largo_pies, 1)}'</td><td>${num(e.pies_humedos)}</td></tr>`).join('')}</table></div>
+    <button class="boton" data-acc="imprimirRemision">🖨️ Imprimir para firma</button>
+    <button class="boton verde" data-acc="whatsRemision">Compartir por WhatsApp</button>
+    <button class="boton sec" data-acc="cerrar">Cerrar</button>`);
+}
+ACC.imprimirRemision = () => {
+  const {r, est, total} = CACHE.remision;
+  imprimir('Remisión ' + r.consecutivo, `<h1>COLOMBIAN WOODS PREMIUM S.A. – Remisión de madera húmeda N.º ${r.consecutivo}</h1>
+    <p>Destino: MACONDO (secado) · Fecha: ${fechaHora(r.fecha_despacho)} · Placa: ${esc(r.placa || '')} · Conductor: ${esc(r.conductor || '')}</p>
+    <table><tr><th>#</th><th>Código</th><th>Especie</th><th>Espesor</th><th>Largo</th><th>Tablas</th><th>Pies</th></tr>
+    ${est.map((e, i) => `<tr><td>${i + 1}</td><td>${esc(e.codigo)}</td><td>${esc(e.especie.nombre)}</td><td>${num(e.espesor_pulg, 2)}"</td><td>${num(e.largo_pies, 1)}'</td><td>${num(e.num_tablas)}</td><td>${num(e.pies_humedos)}</td></tr>`).join('')}
+    <tr><th colspan="6">TOTAL</th><th>${num(total)}</th></tr></table>
+    <p style="margin-top:50px">Recibido por Macondo: ______________________ Fecha y hora: ______________</p>`);
+};
+ACC.whatsRemision = () => {
+  const {r, est, total} = CACHE.remision;
+  whatsapp(`*CWP – Remisión ${r.consecutivo} a Macondo*\n${fechaHora(r.fecha_despacho)}\nPlaca: ${r.placa || ''} · Conductor: ${r.conductor || ''}\n` +
+    est.map(e => `${e.codigo} · ${e.especie.nombre} ${e.espesor_pulg}" × ${e.largo_pies}' · ${num(e.pies_humedos)} pies`).join('\n') +
+    `\n*Total: ${est.length} estibas · ${num(total)} pies*\nFavor confirmar recibido.`);
+};
+
+/* =====================================================================
+   COMPRAS / LIQUIDACIONES
+   ===================================================================== */
+async function vCompras(sub = 'pendientes', extra) {
+  const t = pestanas([['pendientes', 'Por liquidar'], ['liquidaciones', 'Liquidaciones']], sub, 'compras');
+  if (sub === 'liquidaciones') {
+    const d = (await q(sb.from('liquidacion').select('liquidacion_id,consecutivo,fecha,estado,comprobante_pago,proveedor(nombre),estiba(valor_compra)').order('liquidacion_id', {ascending: false}).limit(80)))
+      .filter(x => x.comprobante_pago !== 'PAGADO ANTES DE LA HERRAMIENTA');
+    const col = {ENVIADA: 'AMARILLO', AUTORIZADA: 'VERDE', PAGADA: 'gris', RECHAZADA: 'ROJO'};
+    $app.innerHTML = t + `<ul class="lista">${d.map(x => `<li><div class="crece"><b>Liquidación ${x.consecutivo}</b> · ${esc(x.proveedor.nombre)}<br>
+      <span class="nota">${fecha(x.fecha)} · ${x.estiba.length} estibas · ${pesos(x.estiba.reduce((s, e) => s + Number(e.valor_compra), 0))}</span><br>
+      <span class="chip ${col[x.estado]}">${x.estado}</span></div><button class="boton sec chico" data-acc="verLiq" data-c="${x.consecutivo}">Ver</button></li>`).join('') || '<li>Sin liquidaciones</li>'}</ul>`;
+    return;
+  }
+  const d = await q(sb.from('estiba').select('codigo,pies_humedos,valor_compra,precio_fuente,proveedor_id,proveedor(nombre)').eq('estado', 'HUMEDA').is('liquidacion_id', null));
+  const g = {};
+  d.forEach(x => { const k = x.proveedor_id; g[k] = g[k] || {nombre: x.proveedor.nombre, n: 0, pies: 0, valor: 0, neg: 0}; g[k].n++; g[k].pies += Number(x.pies_humedos); g[k].valor += Number(x.valor_compra); if (x.precio_fuente === 'NEGOCIADO') g[k].neg++; });
+  $app.innerHTML = t + `<ul class="lista">${Object.entries(g).map(([id, x]) => `<li><div class="crece"><b>${esc(x.nombre)}</b><br>
+    <span class="nota">${x.n} estibas · ${num(x.pies)} pies · ${pesos(x.valor)}${x.neg ? ` · ${x.neg} con precio negociado` : ''}</span></div>
+    <button class="boton chico" data-acc="generarLiq" data-p="${id}" data-n="${esc(x.nombre)}">Liquidar</button></li>`).join('') || '<li>No hay estibas pendientes de liquidar</li>'}</ul>`;
+}
+ACC.generarLiq = el => abrirModal(`<h3>Liquidar a ${esc(el.dataset.n)}</h3><label>Descuentos (retenciones, rechazos) en pesos</label>
+  <input id="lqDesc" inputmode="numeric" value="0"><button class="boton" data-acc="confirmarLiq" data-p="${el.dataset.p}">Generar liquidación</button>
+  <button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+ACC.confirmarLiq = btn => conBoton(btn, async () => {
+  const id = await rpc('fn_generar_liquidacion', {p_proveedor: Number(btn.dataset.p), p_descuentos: numVal('lqDesc') || 0});
+  const l = await q(sb.from('liquidacion').select('consecutivo').eq('liquidacion_id', id).single());
+  cerrarModal(); toast('Liquidación generada'); verLiquidacion(l.consecutivo);
+});
+ACC.verLiq = el => verLiquidacion(Number(el.dataset.c));
+async function verLiquidacion(consec) {
+  const d = await q(sb.from('v_liquidacion').select('*').eq('liquidacion', consec).order('codigo'));
+  const l = await q(sb.from('liquidacion').select('*').eq('consecutivo', consec).single());
+  CACHE.liq = {d, l};
+  const h = d[0] || {};
+  abrirModal(`<h3>Liquidación ${consec} · ${esc(h.proveedor || '')}</h3><p>${chip(l.estado === 'ENVIADA' ? 'AMARILLO' : 'VERDE')} ${l.estado}</p>
+    <div class="desliza"><table class="tabla"><tr><th>Código</th><th>Especie</th><th>Esp.</th><th>Largo</th><th>Pies</th><th>$/pie</th><th>Valor</th></tr>
+    ${d.map(x => `<tr><td>${esc(x.codigo)}</td><td>${esc(x.especie)}</td><td>${num(x.espesor_pulg, 2)}"</td><td>${num(x.largo_pies, 1)}'</td><td>${num(x.pies_humedos)}</td>
+    <td>${pesos(x.precio_pie)}${x.precio_fuente === 'NEGOCIADO' ? ' *' : ''}</td><td>${pesos(x.valor_compra)}</td></tr>`).join('')}</table></div>
+    <div class="cifras" style="margin-top:10px"><div class="cifra"><b>${pesos(h.valor_bruto)}</b><span>Valor bruto</span></div>
+    <div class="cifra"><b>${pesos(h.descuentos)}</b><span>Descuentos</span></div><div class="cifra"><b>${pesos(h.valor_neto)}</b><span>Neto a pagar</span></div></div>
+    <p class="nota">* precio negociado</p>
+    ${l.estado === 'ENVIADA' ? `<button class="boton verde" data-acc="autorizarLiq" data-id="${l.liquidacion_id}">El proveedor autorizó</button>` : ''}
+    ${l.estado === 'AUTORIZADA' ? `<label>Comprobante de pago</label><input id="lqComp"><button class="boton verde" data-acc="pagarLiq" data-id="${l.liquidacion_id}">Registrar pago</button>` : ''}
+    ${l.estado === 'PAGADA' ? `<div class="aviso verde">Pagada el ${fecha(l.fecha_pago)} · Comprobante ${esc(l.comprobante_pago)}</div>` : ''}
+    <button class="boton" data-acc="whatsLiq">Compartir por WhatsApp</button><button class="boton sec" data-acc="imprimirLiq">🖨️ Imprimir</button>
+    <button class="boton sec" data-acc="cerrar">Cerrar</button>`);
+}
+ACC.autorizarLiq = btn => conBoton(btn, async () => { await rpc('fn_autorizar_liquidacion', {p_liq: Number(btn.dataset.id)}); toast('Autorizada: las estibas quedan listas para Macondo'); verLiquidacion(CACHE.liq.l.consecutivo); });
+ACC.pagarLiq = btn => conBoton(btn, async () => {
+  if (!val('lqComp')) return toast('Escriba el comprobante', 'alerta');
+  await rpc('fn_pagar_liquidacion', {p_liq: Number(btn.dataset.id), p_comprobante: val('lqComp')}); toast('Pago registrado'); verLiquidacion(CACHE.liq.l.consecutivo);
+});
+const textoLiq = () => { const {d, l} = CACHE.liq, h = d[0] || {};
+  return `*CWP – Liquidación ${l.consecutivo}*\nProveedor: ${h.proveedor}\nFecha: ${fecha(l.fecha)}\n` +
+    d.map(x => `${x.codigo} · ${x.especie} ${x.espesor_pulg}" × ${x.largo_pies}' · ${num(x.pies_humedos)} pies × ${pesos(x.precio_pie)} = ${pesos(x.valor_compra)}`).join('\n') +
+    `\nBruto: ${pesos(h.valor_bruto)}\nDescuentos: ${pesos(h.descuentos)}\n*Neto: ${pesos(h.valor_neto)}*\nFavor confirmar si está de acuerdo.`; };
+ACC.whatsLiq = () => whatsapp(textoLiq());
+ACC.imprimirLiq = () => imprimir('Liquidación', `<pre style="font-size:14px;white-space:pre-wrap">${esc(textoLiq().replace(/\*/g, ''))}</pre>`);
+
+/* =====================================================================
+   SECADO (lo registra personal de CWP con los reportes de Macondo)
+   ===================================================================== */
+async function vSecado(sub = 'remisiones') {
+  const t = pestanas([['remisiones', 'Recibido Macondo'], ['horno', 'Ingreso a horno'], ['hornos', 'Hornos encendidos'], ['seco', 'Despacho seco']], sub, 'secado');
+  const m = await maestros();
+  if (sub === 'remisiones') {
+    const r = await q(sb.from('remision_macondo').select('remision_id,consecutivo,fecha_despacho,placa,remision_macondo_detalle(estiba(codigo,pies_humedos))').is('fecha_firma', null).order('remision_id'));
+    $app.innerHTML = t + `<p class="nota">Remisiones enviadas que Macondo aún no ha confirmado.</p><ul class="lista">${r.map(x => {
+      const pies = x.remision_macondo_detalle.reduce((s, d) => s + Number(d.estiba.pies_humedos), 0);
+      return `<li><div class="crece"><b>Remisión ${x.consecutivo}</b> · ${fechaHora(x.fecha_despacho)}<br><span class="nota">${x.remision_macondo_detalle.length} estibas · ${num(pies)} pies · hace ${dias(x.fecha_despacho)} días</span></div>
+      <button class="boton chico" data-acc="confirmarRem" data-id="${x.remision_id}" data-c="${x.consecutivo}">Confirmar</button></li>`; }).join('') || '<li>Todo confirmado</li>'}</ul>`;
+    return;
+  }
+  if (sub === 'horno') {
+    const d = await q(sb.from('estiba').select('codigo,espesor_pulg,largo_pies,pies_humedos,especie(nombre)').eq('estado', 'EN_MACONDO').order('codigo'));
+    $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Marque las estibas que Macondo reportó dentro del horno y escriba el consecutivo que Macondo le dio a cada una.</p>
+      <ul class="lista">${d.map(x => `<li><input type="checkbox" class="hSel" value="${esc(x.codigo)}"><div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" × ${num(x.largo_pies, 1)}' · ${num(x.pies_humedos)} pies
+      <input class="hCons" data-c="${esc(x.codigo)}" placeholder="Consecutivo Macondo" style="margin-top:6px"></div></li>`).join('') || '<li>No hay estibas en patio de Macondo</li>'}</ul>
+      <div class="fila"><div><label>Horno de Macondo</label><input id="hHorno" placeholder="ej. H1"></div><div><label>N.º de carga Macondo</label><input id="hCarga"></div></div>
+      <label>Fecha y hora de encendido (reportada)</label><input id="hFecha" type="datetime-local" value="${ahoraLocal()}">
+      <button class="boton" data-acc="ingresoHorno">Registrar ingreso a horno</button></div>`;
+    document.querySelectorAll('.hCons').forEach(i => i.addEventListener('input', () => { const c = document.querySelector(`.hSel[value="${i.dataset.c}"]`); if (i.value) c.checked = true; }));
+    return;
+  }
+  if (sub === 'hornos') {
+    const d = await q(sb.from('carga_horno').select('carga_id,horno,consecutivo_carga_macondo,fecha_encendido,carga_horno_detalle(consecutivo_macondo,estiba(codigo,pies_humedos))').is('fecha_apagado', null).order('fecha_encendido'));
+    $app.innerHTML = t + `<ul class="lista">${d.map(x => `<li><div class="crece"><b>Horno ${esc(x.horno)}</b> · carga ${esc(x.consecutivo_carga_macondo || '')}<br>
+      <span class="nota">Encendido ${fechaHora(x.fecha_encendido)} · ${dias(x.fecha_encendido)} días · ${x.carga_horno_detalle.length} estibas · ${num(x.carga_horno_detalle.reduce((s, e) => s + Number(e.estiba.pies_humedos), 0))} pies</span></div>
+      <button class="boton chico" data-acc="apagarHorno" data-id="${x.carga_id}">Apagado</button></li>`).join('') || '<li>No hay hornos encendidos registrados</li>'}</ul>`;
+    return;
+  }
+  const d = await q(sb.from('estiba').select('codigo,consecutivo_macondo,espesor_pulg,largo_pies,pies_humedos,especie(nombre)').eq('estado', 'SECA_MACONDO').order('codigo'));
+  const mmax = Number(m.par.merma_max_pct || 8);
+  $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Según el documento de despacho de Macondo: marque las estibas, y escriba los pies secos medidos y la humedad final.</p>
+    <ul class="lista">${d.map(x => `<li><input type="checkbox" class="sSel" value="${esc(x.codigo)}"><div class="crece"><b>${esc(x.codigo)}</b> (${esc(x.consecutivo_macondo || '')}) · ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" · húmeda ${num(x.pies_humedos)} pies
+    <div class="fila" style="margin-top:6px"><input class="sPies" data-c="${esc(x.codigo)}" data-h="${x.pies_humedos}" placeholder="Pies secos" inputmode="decimal"><input class="sHum" data-c="${esc(x.codigo)}" placeholder="% humedad" inputmode="decimal"></div>
+    <span class="nota sMerma" data-c="${esc(x.codigo)}"></span></div></li>`).join('') || '<li>No hay estibas secas en Macondo</li>'}</ul>
+    <label>N.º de documento de Macondo</label><input id="sDoc"><label>Foto del documento (opcional)</label><input id="sFoto" type="file" accept="image/*" capture="environment">
+    <button class="boton" data-acc="despachoSeco">Registrar despacho seco</button></div>`;
+  document.querySelectorAll('.sPies').forEach(i => i.addEventListener('input', () => {
+    const c = i.dataset.c, h = Number(i.dataset.h), p = Number(i.value.replace(',', '.'));
+    document.querySelector(`.sSel[value="${c}"]`).checked = !!i.value;
+    const mm = document.querySelector(`.sMerma[data-c="${c}"]`);
+    if (p) { const mer = 100 * (1 - p / h); mm.innerHTML = `Merma: <b style="color:${mer > mmax ? 'var(--rojo)' : 'var(--verde)'}">${mer.toFixed(1)}%</b>${mer > mmax ? ' (supera el ' + mmax + '%)' : ''}`; } else mm.textContent = '';
+  }));
+}
+ACC.confirmarRem = el => abrirModal(`<h3>Confirmar recibido · Remisión ${el.dataset.c}</h3>
+  <label>Nombre de quien firmó en Macondo</label><input id="cfNombre"><label>Fecha y hora del recibido</label><input id="cfFecha" type="datetime-local" value="${ahoraLocal()}">
+  <label>Foto de la remisión firmada</label><input id="cfFoto" type="file" accept="image/*" capture="environment">
+  <button class="boton" data-acc="guardarConfRem" data-id="${el.dataset.id}">Confirmar</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+ACC.guardarConfRem = btn => conBoton(btn, async () => {
+  if (!val('cfNombre')) return toast('Escriba quién firmó', 'alerta');
+  const foto = await subirFoto('cfFoto', 'remisiones');
+  await rpc('fn_confirmar_remision', {p_rem: Number(btn.dataset.id), p_firmado_por: val('cfNombre'), p_fecha: aISO(val('cfFecha')), p_foto: foto});
+  cerrarModal(); toast('Recibido confirmado'); vSecado('remisiones');
+});
+ACC.ingresoHorno = btn => conBoton(btn, async () => {
+  const sel = [...document.querySelectorAll('.hSel:checked')].map(c => c.value);
+  if (!sel.length) return toast('Marque las estibas', 'alerta');
+  const cons = sel.map(c => document.querySelector(`.hCons[data-c="${c}"]`).value.trim());
+  if (cons.some(x => !x)) return toast('Cada estiba marcada necesita su consecutivo de Macondo', 'alerta');
+  if (!val('hHorno')) return toast('Escriba el horno', 'alerta');
+  await rpc('fn_ingreso_horno', {p_horno: val('hHorno'), p_carga_macondo: val('hCarga') || null, p_codigos: sel, p_consec_macondo: cons, p_encendido: aISO(val('hFecha'))});
+  toast(`${sel.length} estibas en horno`); vSecado('horno');
+});
+ACC.apagarHorno = el => abrirModal(`<h3>Apagado de horno</h3><label>Fecha y hora de apagado (reportada)</label><input id="apFecha" type="datetime-local" value="${ahoraLocal()}">
+  <button class="boton" data-acc="guardarApagado" data-id="${el.dataset.id}">Registrar apagado</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+ACC.guardarApagado = btn => conBoton(btn, async () => {
+  await rpc('fn_apagar_horno', {p_carga: Number(btn.dataset.id), p_apagado: aISO(val('apFecha'))});
+  cerrarModal(); toast('Horno apagado: estibas secas en Macondo'); vSecado('hornos');
+});
+ACC.despachoSeco = btn => conBoton(btn, async () => {
+  const sel = [...document.querySelectorAll('.sSel:checked')].map(c => c.value);
+  if (!sel.length) return toast('Marque las estibas', 'alerta');
+  if (!val('sDoc')) return toast('Escriba el número de documento de Macondo', 'alerta');
+  const pies = sel.map(c => Number(document.querySelector(`.sPies[data-c="${c}"]`).value.replace(',', '.')));
+  if (pies.some(p => !p)) return toast('Escriba los pies secos de cada estiba marcada', 'alerta');
+  const hum = sel.map(c => { const v = document.querySelector(`.sHum[data-c="${c}"]`).value.replace(',', '.'); return v ? Number(v) : null; });
+  const rec = await rpc('fn_despacho_seco', {p_documento: val('sDoc'), p_codigos: sel, p_pies_secos: pies, p_humedad: hum});
+  const foto = await subirFoto('sFoto', 'despachos_secos');
+  if (foto) await rpc('fn_soporte_despacho_seco', {p_rec: rec, p_foto: foto});
+  toast('Despacho seco registrado: pendiente de recibido en Bodega 9'); vSecado('seco');
+});
+
+/* =====================================================================
+   BODEGA 9
+   ===================================================================== */
+async function vB9(sub = 'recibir') {
+  const t = pestanas([['recibir', 'Recibir madera seca'], ['inventario', 'Inventario seco']], sub, 'b9');
+  if (sub === 'inventario') {
+    const d = await todo('v_saldo_b9', '*', x => x.gt('saldo_pies', 0).order('fecha_entrada_b9'));
+    CACHE.inv = d;
+    $app.innerHTML = t + `<div class="fila"><select id="iEsp"><option value="">Todas las especies</option><option>ROBLE</option><option>TECA</option></select>
+      <select id="iEspesor"><option value="">Todos los espesores</option>${ESPESORES.map(e => `<option value="${e}">${e}"</option>`).join('')}</select>
+      <select id="iLargo"><option value="">Todos los largos</option>${LARGOS.map(e => `<option value="${e}">${e}'</option>`).join('')}</select></div><div id="iRes"></div>`;
+    const pintar = () => {
+      const f = d.filter(x => (!val('iEsp') || x.especie === val('iEsp')) && (!val('iEspesor') || Number(x.espesor_pulg) === Number(val('iEspesor'))) && (!val('iLargo') || Number(x.largo_pies) === Number(val('iLargo'))));
+      document.getElementById('iRes').innerHTML = `<p class="aviso verde">${f.length} estibas · ${num(f.reduce((s, x) => s + Number(x.saldo_pies), 0))} pies</p>
+        <div class="desliza"><table class="tabla"><tr><th>Código</th><th>Especie</th><th>Esp.</th><th>Largo</th><th>Saldo</th><th>Entró</th><th>Sin mover</th></tr>
+        ${f.map(x => `<tr><td>${esc(x.codigo)}</td><td>${esc(x.especie)}</td><td>${num(x.espesor_pulg, 2)}"</td><td>${num(x.largo_pies, 1)}'</td><td>${num(x.saldo_pies)}</td><td>${fecha(x.fecha_entrada_b9)}</td><td>${dias(x.ultimo_movimiento)} d</td></tr>`).join('')}</table></div>`;
+    };
+    ['iEsp', 'iEspesor', 'iLargo'].forEach(i => document.getElementById(i).addEventListener('change', pintar)); pintar();
+    return;
+  }
+  const r = await q(sb.from('recepcion_seca').select('recepcion_id,documento_macondo,fecha_despacho,recepcion_seca_detalle(pies_secos,humedad_pct,estiba(codigo,pies_humedos,espesor_pulg,largo_pies,especie(nombre)))').is('fecha_recibido', null).order('recepcion_id'));
+  $app.innerHTML = t + `${r.map(x => `<div class="tarjeta"><b>Documento Macondo ${esc(x.documento_macondo)}</b> · ${fechaHora(x.fecha_despacho)}
+    <div class="desliza" style="margin-top:8px"><table class="tabla"><tr><th>Código</th><th>Especie</th><th>Esp.</th><th>Húmeda</th><th>Seca</th><th>Merma</th><th>Hum.</th></tr>
+    ${x.recepcion_seca_detalle.map(d => `<tr><td>${esc(d.estiba.codigo)}</td><td>${esc(d.estiba.especie.nombre)}</td><td>${num(d.estiba.espesor_pulg, 2)}"</td><td>${num(d.estiba.pies_humedos)}</td><td>${num(d.pies_secos)}</td>
+    <td>${(100 * (1 - d.pies_secos / d.estiba.pies_humedos)).toFixed(1)}%</td><td>${d.humedad_pct ?? ''}${d.humedad_pct != null ? '%' : ''}</td></tr>`).join('')}</table></div>
+    <button class="boton verde" data-acc="recibirB9" data-id="${x.recepcion_id}">Recibido a satisfacción</button>
+    <button class="boton sec" data-acc="novedadB9" data-id="${x.recepcion_id}">Recibir con novedad</button></div>`).join('') || '<div class="aviso verde">No hay despachos secos pendientes por recibir.</div>'}`;
+}
+ACC.recibirB9 = btn => conBoton(btn, async () => {
+  await rpc('fn_recibir_seca_b9', {p_rec: Number(btn.dataset.id), p_usuario: PERFIL.usuario_id, p_satisfaccion: true, p_obs: null});
+  toast('Madera seca ingresada a Bodega 9'); vB9('recibir');
+});
+ACC.novedadB9 = el => abrirModal(`<h3>Recibir con novedad</h3><div class="aviso amarillo">La madera NO entrará al inventario de Bodega 9 hasta que gerencia resuelva la novedad.</div>
+  <label>Describa la novedad</label><textarea id="nvObs" rows="3"></textarea>
+  <button class="boton rojo" data-acc="guardarNovedad" data-id="${el.dataset.id}">Registrar novedad</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+ACC.guardarNovedad = btn => conBoton(btn, async () => {
+  if (!val('nvObs')) return toast('Describa la novedad', 'alerta');
+  await rpc('fn_recibir_seca_b9', {p_rec: Number(btn.dataset.id), p_usuario: PERFIL.usuario_id, p_satisfaccion: false, p_obs: val('nvObs')});
+  cerrarModal(); toast('Novedad registrada', 'alerta'); vB9('recibir');
+});
+
+/* =====================================================================
+   PRODUCCIÓN
+   ===================================================================== */
+async function vProduccion(sub = 'pedir') {
+  const t = pestanas([['pedir', 'Pedir madera'], ['plan', 'Plan / OP']], sub, 'produccion');
+  const m = await maestros();
+  const ops = await q(sb.from('orden_produccion').select('*').in('estado', ['PLANEADA', 'EN_PROCESO']).order('fecha_programada'));
+  if (sub === 'plan') {
+    const cons = await todo('v_consumo_op');
+    $app.innerHTML = t + `<button class="boton" data-acc="nuevaOP">+ Nueva OP</button><h3>OP abiertas</h3>${ops.map(o => {
+      const rs = cons.filter(c => c.op === o.op);
+      return `<div class="tarjeta"><b>${esc(o.op)}</b> · ${esc(o.cliente)} · ${esc(o.referencia)} · ${num(o.cantidad)} und<br><span class="nota">${fecha(o.fecha_programada)} · ${o.estado}</span>
+      ${rs.map(r => { const p = r.pies_requeridos ? Math.min(100, 100 * r.pies_entregados / r.pies_requeridos) : 0;
+        return `<div style="margin-top:8px"><span class="nota">${esc(r.especie)} ${num(r.espesor_pulg, 2)}": ${num(r.pies_entregados)} de ${num(r.pies_requeridos)} pies</span><div class="barra-avance"><div style="width:${p}%"></div></div></div>`; }).join('')}
+      <button class="boton sec chico" style="margin-top:10px" data-acc="cerrarOP" data-op="${esc(o.op)}">Cerrar OP</button></div>`; }).join('') || '<p class="nota">No hay OP abiertas.</p>'}`;
+    return;
+  }
+  const sols = await q(sb.from('solicitud_madera').select('*,especie(nombre)').eq('estado', 'ABIERTA').order('fecha', {ascending: false}));
+  $app.innerHTML = t + `<div class="tarjeta"><label>OP</label><select id="pOp"><option value="">— Seleccione —</option>${ops.map(o => `<option value="${esc(o.op)}">${esc(o.op)} · ${esc(o.cliente)} · ${esc(o.referencia)}</option>`).join('')}</select>
+    ${ops.length ? '' : '<p class="nota">No hay OP abiertas: créelas en la pestaña Plan / OP.</p>'}
+    <label>Especie</label>${opciones('pEsp', m.especies.map(e => e.nombre), 'ROBLE')}
+    <label>Espesor</label>${opciones('pEspesor', ESPESORES, '', '"')}
+    <label>Largo (opcional)</label>${opciones('pLargo', ['Cualquiera', ...LARGOS], 'Cualquiera')}
+    <label>Pies que necesita</label><input id="pPies" inputmode="decimal">
+    <button class="boton" data-acc="pedirMadera">Enviar solicitud a Bodega 9</button></div>
+    <h3>Solicitudes abiertas</h3><ul class="lista">${sols.map(s => `<li><div class="crece"><b>${esc(s.op)}</b> · ${esc(s.especie.nombre)} ${num(s.espesor_pulg, 2)}"${s.largo_pies ? ' × ' + num(s.largo_pies, 1) + "'" : ''} · ${num(s.pies_solicitados)} pies<br>
+    <span class="nota">${fechaHora(s.fecha)}</span></div><button class="boton sec chico" data-acc="anularSol" data-id="${s.solicitud_id}">Anular</button></li>`).join('') || '<li>Sin solicitudes abiertas</li>'}</ul>`;
+}
+ACC.pedirMadera = btn => conBoton(btn, async () => {
+  const m = await maestros(), lar = opcionVal('pLargo');
+  if (!val('pOp') || !opcionVal('pEspesor') || !numVal('pPies')) return toast('Complete OP, espesor y pies', 'alerta');
+  await q(sb.from('solicitud_madera').insert({op: val('pOp'), especie_id: m.especieId(opcionVal('pEsp')), espesor_pulg: Number(opcionVal('pEspesor')),
+    largo_pies: lar === 'Cualquiera' ? null : Number(lar), pies_solicitados: numVal('pPies'), solicitado_por: PERFIL.usuario_id}));
+  toast('Solicitud enviada'); vProduccion('pedir');
+});
+ACC.anularSol = btn => conBoton(btn, async () => { await q(sb.from('solicitud_madera').update({estado: 'ANULADA'}).eq('solicitud_id', Number(btn.dataset.id))); toast('Solicitud anulada'); vProduccion('pedir'); });
+ACC.cerrarOP = btn => conBoton(btn, async () => { if (!confirm('¿Cerrar la OP ' + btn.dataset.op + '?')) return; await q(sb.from('orden_produccion').update({estado: 'CERRADA'}).eq('op', btn.dataset.op)); toast('OP cerrada'); vProduccion('plan'); });
+ACC.nuevaOP = async () => {
+  const m = await maestros();
+  const filaReq = () => `<div class="fila reqF" style="margin-top:6px"><select class="rqEsp">${m.especies.map(e => `<option value="${e.especie_id}">${e.nombre}</option>`).join('')}</select>
+    <select class="rqEspesor">${ESPESORES.map(e => `<option value="${e}">${e}"</option>`).join('')}</select><input class="rqPies" placeholder="Pies" inputmode="decimal"></div>`;
+  CACHE.filaReq = filaReq;
+  abrirModal(`<h3>Nueva OP</h3><label>Número de OP</label><input id="opNum" autocapitalize="characters">
+    <label>Cliente</label><select id="opCli">${CLIENTES.map(c => `<option>${c}</option>`).join('')}</select>
+    <label>Referencia</label><input id="opRef"><div class="fila"><div><label>Cantidad</label><input id="opCant" inputmode="numeric"></div>
+    <div><label>Fecha programada</label><input id="opFecha" type="date" value="${new Date().toISOString().slice(0, 10)}"></div></div>
+    <label>Madera requerida</label><div id="opReqs">${filaReq()}</div><button class="boton sec chico" style="margin-top:8px" data-acc="masReq">+ Otro espesor</button>
+    <button class="boton" data-acc="guardarOP">Guardar OP</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+};
+ACC.masReq = () => document.getElementById('opReqs').insertAdjacentHTML('beforeend', CACHE.filaReq());
+ACC.guardarOP = btn => conBoton(btn, async () => {
+  if (!val('opNum') || !val('opRef') || !numVal('opCant')) return toast('Complete OP, referencia y cantidad', 'alerta');
+  const reqs = [...document.querySelectorAll('.reqF')].map(f => ({op: val('opNum').toUpperCase(), especie_id: Number(f.querySelector('.rqEsp').value),
+    espesor_pulg: Number(f.querySelector('.rqEspesor').value), pies_requeridos: Number(f.querySelector('.rqPies').value.replace(',', '.'))})).filter(r => r.pies_requeridos > 0);
+  await q(sb.from('orden_produccion').insert({op: val('opNum').toUpperCase(), cliente: val('opCli'), referencia: val('opRef'), cantidad: numVal('opCant'), fecha_programada: val('opFecha')}));
+  if (reqs.length) await q(sb.from('op_requerimiento').insert(reqs));
+  cerrarModal(); toast('OP creada'); vProduccion('plan');
+});
+
+/* =====================================================================
+   ENTREGAS (montacargas): propone la estiba seca más vieja (FIFO)
+   ===================================================================== */
+async function vEntregas(sub = 'solicitudes', extra) {
+  const t = pestanas([['solicitudes', 'Solicitudes'], ['devolucion', 'Devolución']], sub, 'entregas');
+  if (sub === 'devolucion') {
+    $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Sobrante de selección que regresa a Bodega 9: se suma a la estiba y se resta de la OP.</p>
+      <label>Código de la estiba</label><div class="fila"><input id="dvCod" autocapitalize="characters"><button class="boton azul chico" style="flex:0 0 auto" data-acc="escDev">📷</button></div>
+      <label>OP</label><input id="dvOp" autocapitalize="characters"><label>Pies que regresan</label><input id="dvPies" inputmode="decimal">
+      <label>Observación</label><input id="dvObs"><button class="boton" data-acc="guardarDev">Registrar devolución</button></div>`;
+    return;
+  }
+  if (sub === 'atender' && extra) return atenderSolicitud(Number(extra));
+  const s = await q(sb.from('solicitud_madera').select('solicitud_id,op,fecha,espesor_pulg,largo_pies,pies_solicitados,especie(nombre),orden_produccion(cliente,referencia)').eq('estado', 'ABIERTA').order('fecha'));
+  const ids = s.map(x => x.solicitud_id);
+  const movs = ids.length ? await q(sb.from('movimiento_b9').select('solicitud_id,pies').in('solicitud_id', ids)) : [];
+  $app.innerHTML = t + `<ul class="lista">${s.map(x => { const ent = -movs.filter(mv => mv.solicitud_id === x.solicitud_id).reduce((a, mv) => a + Number(mv.pies), 0);
+    return `<li><div class="crece"><b>${esc(x.op)}</b> · ${esc(x.orden_produccion?.cliente || '')} · ${esc(x.orden_produccion?.referencia || '')}<br>
+    ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}"${x.largo_pies ? ' × ' + num(x.largo_pies, 1) + "'" : ''} · <b>${num(x.pies_solicitados)} pies</b>${ent ? ` · entregado ${num(ent)}` : ''}<br>
+    <span class="nota">${fechaHora(x.fecha)}</span></div><button class="boton chico" data-acc="ir" data-ruta="entregas/atender/${x.solicitud_id}">Atender</button></li>`; }).join('') || '<li>No hay solicitudes abiertas</li>'}</ul>`;
+}
+async function atenderSolicitud(id) {
+  const s = await q(sb.from('solicitud_madera').select('*,especie(nombre),orden_produccion(cliente,referencia)').eq('solicitud_id', id).single());
+  if (s.estado !== 'ABIERTA') { $app.innerHTML = `<div class="aviso verde">Solicitud ya atendida.</div><button class="boton" data-acc="ir" data-ruta="entregas">Volver</button>`; return; }
+  const p = await rpc('fn_proponer_estibas', {p_solicitud: id});
+  const ent = -(await q(sb.from('movimiento_b9').select('pies').eq('solicitud_id', id))).reduce((a, mv) => a + Number(mv.pies), 0);
+  $app.innerHTML = `<button class="boton sec chico" data-acc="ir" data-ruta="entregas">← Solicitudes</button>
+    <div class="tarjeta" style="margin-top:10px"><b>${esc(s.op)}</b> · ${esc(s.orden_produccion?.cliente || '')}<br>${esc(s.especie.nombre)} ${num(s.espesor_pulg, 2)}"${s.largo_pies ? ' × ' + num(s.largo_pies, 1) + "'" : ''}
+    · pedido <b>${num(s.pies_solicitados)} pies</b> · entregado ${num(ent)} · falta <b>${num(Math.max(0, s.pies_solicitados - ent))}</b></div>
+    ${p.length ? `<div class="tarjeta"><p class="nota">Entregue ESTA estiba (la seca más vieja):</p><div class="codigo">${esc(p[0].codigo)}</div>
+    <p style="text-align:center">${num(p[0].saldo_pies)} pies · en bodega desde ${fecha(p[0].fecha_entrada_b9)}</p>
+    <div class="aviso amarillo">La etiqueta está en el centro del costado izquierdo.</div>
+    ${p.length > 1 ? `<p class="nota">Después: ${p.slice(1).map(x => `${esc(x.codigo)} (${num(x.saldo_pies)})`).join(' · ')}</p>` : ''}</div>`
+    : '<div class="aviso rojo">No hay estibas secas disponibles de esa especie y medida.</div>'}
+    <div class="tarjeta"><button class="boton azul" data-acc="escEntrega">📷 Escanear estiba que entrego</button>
+    <label>o escriba el código</label><input id="enCod" autocapitalize="characters" value="">
+    <label>Pies entregados (vacío = la estiba completa)</label><input id="enPies" inputmode="decimal">
+    <button class="boton verde" data-acc="entregar" data-id="${id}">Confirmar entrega</button></div>`;
+}
+ACC.escEntrega = async () => { const c = await escanear(); if (c) document.getElementById('enCod').value = c; };
+ACC.entregar = btn => conBoton(btn, async () => {
+  if (!val('enCod')) return toast('Escanee o escriba el código', 'alerta');
+  const r = await rpc('fn_entregar_estiba', {p_solicitud: Number(btn.dataset.id), p_codigo: val('enCod').toUpperCase(), p_pies: numVal('enPies'), p_usuario: PERFIL.usuario_id, p_obs: null});
+  toast(r, r.includes('ALERTA') ? 'alerta' : 'ok', 8000);
+  atenderSolicitud(Number(btn.dataset.id));
+});
+ACC.escDev = async () => { const c = await escanear(); if (c) document.getElementById('dvCod').value = c; };
+ACC.guardarDev = btn => conBoton(btn, async () => {
+  if (!val('dvCod') || !val('dvOp') || !numVal('dvPies')) return toast('Complete código, OP y pies', 'alerta');
+  await rpc('fn_devolver', {p_codigo: val('dvCod').toUpperCase(), p_op: val('dvOp').toUpperCase(), p_pies: numVal('dvPies'), p_usuario: PERFIL.usuario_id, p_obs: val('dvObs') || null});
+  toast('Devolución registrada'); vEntregas('devolucion');
+});
+
+/* =====================================================================
+   TRAZABILIDAD
+   ===================================================================== */
+async function vTraza(sub, codigo) {
+  $app.innerHTML = `<div class="tarjeta"><label>Código de la estiba</label><div class="fila"><input id="tzCod" autocapitalize="characters" value="${esc(codigo || '')}">
+    <button class="boton azul chico" style="flex:0 0 auto" data-acc="escTraza">📷</button></div><button class="boton" data-acc="buscarTraza">Buscar</button></div><div id="tzRes"></div>`;
+  if (codigo) buscarTraza(codigo);
+}
+ACC.escTraza = async () => { const c = await escanear(); if (c) { document.getElementById('tzCod').value = c; buscarTraza(c); } };
+ACC.buscarTraza = () => buscarTraza(val('tzCod').toUpperCase());
+async function buscarTraza(c) {
+  const d = await q(sb.from('v_trazabilidad').select('*').eq('codigo', c));
+  const box = document.getElementById('tzRes');
+  if (!d.length) { box.innerHTML = '<div class="aviso rojo">No existe una estiba con ese código.</div>'; return; }
+  const x = d[0];
+  const mv = await q(sb.from('estiba').select('estiba_id').eq('codigo', c).single())
+    .then(e => q(sb.from('movimiento_b9').select('fecha,tipo,pies,op,cumple_fifo').eq('estiba_id', e.estiba_id).order('fecha')));
+  const paso = (t, v) => v ? `<li><div class="crece"><b>${t}</b><br><span class="nota">${v}</span></div></li>` : '';
+  box.innerHTML = `<div class="tarjeta"><div class="codigo">${esc(x.codigo)}</div><p style="text-align:center">${esc(x.especie)} · ${esc(x.proveedor)} · <b>${esc(ESTADOS[x.estado] || x.estado)}</b></p></div>
+    <ul class="lista">${paso('Recibida en CWP', `${fechaHora(x.fecha_recepcion)} · ${num(x.pies_humedos)} pies húmedos`)}
+    ${paso('Liquidación', x.liquidacion ? `N.º ${x.liquidacion} · ${x.estado_liquidacion}` : '')}
+    ${paso('Remisión a Macondo', x.remision_macondo ? `N.º ${x.remision_macondo} · recibida ${fechaHora(x.recibido_macondo)}` : '')}
+    ${paso('Horno', x.horno ? `${esc(x.horno)} · consecutivo Macondo ${esc(x.consecutivo_macondo || '')} · ${fechaHora(x.fecha_encendido)} → ${fechaHora(x.fecha_apagado) || 'encendido'}` : '')}
+    ${paso('Entrada a Bodega 9', x.entrada_b9 ? `${fechaHora(x.entrada_b9)} · ${num(x.pies_secos)} pies secos · merma ${x.merma_secado_pct ?? ''}%` : (x.pies_secos ? `${num(x.pies_secos)} pies secos` : ''))}
+    ${paso('Usada en OP', esc(x.ops))}</ul>
+    ${mv.length ? `<h3>Movimientos en Bodega 9</h3><div class="desliza"><table class="tabla"><tr><th>Fecha</th><th>Tipo</th><th>Pies</th><th>OP</th><th>FIFO</th></tr>
+    ${mv.map(m => `<tr><td>${fechaHora(m.fecha)}</td><td>${m.tipo}</td><td>${num(m.pies)}</td><td>${esc(m.op || '')}</td><td>${m.cumple_fifo == null ? '' : m.cumple_fifo ? '✔' : '✘'}</td></tr>`).join('')}</table></div>` : ''}`;
+}
+
+/* =====================================================================
+   PANEL DE GERENCIA
+   ===================================================================== */
+async function vPanel() {
+  const [hum, sec, mac, inv, pend, merma, fifo, neg] = await Promise.all([
+    todo('v_semaforo_humedas'), todo('v_semaforo_secas'), todo('v_semaforo_macondo'), todo('v_inventario'),
+    q(sb.from('v_pendientes_macondo').select('*')), q(sb.from('v_alerta_merma').select('*').limit(20)),
+    q(sb.from('v_cumplimiento_fifo').select('*').limit(6)), q(sb.from('v_compras_negociadas').select('*').limit(20))]);
+  CACHE.sem = {hum, sec, mac};
+  const cuenta = l => ['VERDE', 'AMARILLO', 'ROJO'].map(c => `<div style="background:var(--${c.toLowerCase()})">${l.filter(x => x.semaforo === c).length}<small>${c.toLowerCase()}</small></div>`).join('');
+  const grupo = e => ['HUMEDA', 'AUTORIZADA'].includes(e) ? 'humedo' : e === 'EN_B9' ? 'seco' : 'macondo';
+  const tot = {};
+  inv.forEach(x => { tot[x.especie] = tot[x.especie] || {humedo: 0, macondo: 0, seco: 0}; tot[x.especie][grupo(x.estado)] += Number(x.pies || 0); });
+  $app.innerHTML = `<div class="semaforos">
+    <div class="tarjeta semaforo" data-acc="verSem" data-s="hum"><b>Húmedas sin enviar a Macondo</b><div class="cuentas">${cuenta(hum)}</div></div>
+    <div class="tarjeta semaforo" data-acc="verSem" data-s="sec"><b>Secas sin movimiento en B9</b><div class="cuentas">${cuenta(sec)}</div></div>
+    <div class="tarjeta semaforo" data-acc="verSem" data-s="mac"><b>Estibas en Macondo</b><div class="cuentas">${cuenta(mac)}</div></div></div>
+    <h3>Inventario en pies</h3>${Object.entries(tot).map(([e, v]) => `<div class="tarjeta"><b>${esc(e)}</b><div class="cifras" style="margin-top:8px">
+      <div class="cifra"><b>${num(v.humedo)}</b><span>Húmedo en patio</span></div><div class="cifra"><b>${num(v.macondo)}</b><span>En Macondo</span></div>
+      <div class="cifra"><b>${num(v.seco)}</b><span>Seco en Bodega 9</span></div><div class="cifra"><b>${num(v.humedo + v.macondo + v.seco)}</b><span>Total</span></div></div></div>`).join('')}
+    <h3>Pendientes con Macondo</h3><ul class="lista">${pend.map(p => `<li><div class="crece"><b>${esc(p.pendiente)}</b> · ${esc(p.documento)}<br><span class="nota">desde ${fechaHora(p.desde)} (${dias(p.desde)} días) · ${p.estibas} estibas</span></div></li>`).join('') || '<li>Sin pendientes</li>'}</ul>
+    <h3>Merma de secado fuera de tolerancia</h3><ul class="lista">${merma.map(x => `<li><div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.proveedor)} · <b style="color:var(--rojo)">${x.merma_secado_pct}%</b><br><span class="nota">${num(x.pies_humedos)} → ${num(x.pies_secos)} pies</span></div></li>`).join('') || '<li>Sin alertas</li>'}</ul>
+    <h3>Cumplimiento FIFO del montacargas</h3><ul class="lista">${fifo.map(x => `<li><div class="crece">Semana ${fecha(x.semana)} · ${x.fifo_ok} de ${x.entregas} entregas</div><b>${x.pct_fifo}%</b></li>`).join('') || '<li>Sin entregas aún</li>'}</ul>
+    <h3>Compras con precio negociado</h3><ul class="lista">${neg.map(x => `<li><div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.proveedor)} · ${fecha(x.fecha)}<br><span class="nota">${pesos(x.precio_negociado)} vs lista ${x.mejor_precio_lista ? pesos(x.mejor_precio_lista) : '—'} · ${num(x.pies_humedos)} pies</span></div></li>`).join('') || '<li>Ninguna</li>'}</ul>
+    <button class="boton azul" data-acc="exportar">⬇️ Exportar todo a Excel</button>`;
+}
+ACC.verSem = el => {
+  const l = CACHE.sem[el.dataset.s], orden = {ROJO: 0, AMARILLO: 1, VERDE: 2};
+  const titulos = {hum: 'Húmedas sin enviar a Macondo', sec: 'Secas sin movimiento en B9', mac: 'Estibas en Macondo'};
+  const det = x => el.dataset.s === 'hum' ? `${x.dias_sin_enviar} días · ${esc(x.bloqueo)}` : el.dataset.s === 'sec' ? `${x.dias_sin_movimiento} días sin movimiento · ${num(x.saldo_pies)} pies` : `${x.dias_en_macondo} días · ${esc(ESTADOS[x.estado] || x.estado)}`;
+  abrirModal(`<h3>${titulos[el.dataset.s]}</h3><ul class="lista">${[...l].sort((a, b) => orden[a.semaforo] - orden[b.semaforo]).map(x =>
+    `<li>${chip(x.semaforo)}<div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.especie)} ${num(x.espesor_pulg, 2)}" × ${num(x.largo_pies, 1)}'<br><span class="nota">${det(x)}</span></div></li>`).join('') || '<li>Nada</li>'}</ul>
+    <button class="boton sec" data-acc="cerrar">Cerrar</button>`);
+};
+ACC.exportar = btn => conBoton(btn, async () => {
+  if (!window.XLSX) await new Promise((ok, mal) => { const s = document.createElement('script'); s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js'; s.onload = ok; s.onerror = mal; document.head.appendChild(s); });
+  const hojas = [['Inventario', 'v_inventario'], ['Estibas', 'v_trazabilidad'], ['Bodega 9', 'v_saldo_b9'], ['Movimientos B9', 'movimiento_b9'],
+    ['Liquidaciones', 'v_liquidacion'], ['Semaforo humedas', 'v_semaforo_humedas'], ['Semaforo secas', 'v_semaforo_secas'],
+    ['Semaforo Macondo', 'v_semaforo_macondo'], ['Consumo OP', 'v_consumo_op'], ['Precios', 'precio_madera']];
+  const wb = XLSX.utils.book_new();
+  for (const [n, t] of hojas) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(await todo(t)), n);
+  XLSX.writeFile(wb, `madera_cwp_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  toast('Archivo descargado');
+});
+
+/* =====================================================================
+   CONFIGURACIÓN (solo administradora)
+   ===================================================================== */
+async function vConfig(sub = 'usuarios') {
+  const t = pestanas([['usuarios', 'Usuarios'], ['precios', 'Precios'], ['proveedores', 'Proveedores'], ['parametros', 'Parámetros']], sub, 'config');
+  const m = await maestros(true);
+  if (sub === 'usuarios') {
+    const u = await q(sb.from('perfiles').select('*').order('creado'));
+    $app.innerHTML = t + `<button class="boton" data-acc="crearUsuario">+ Crear usuario para un operario</button>
+      <p class="nota">Las personas sin rol no ven nada. Para quitar el acceso, desmarque "Activo". Si alguien olvida su contraseña, cree un usuario nuevo y desactive el anterior.</p>
+      <ul class="lista">${u.map(x => `<li><div class="crece"><b>${esc(x.nombre)}</b> · <span class="nota">usuario: ${esc(x.usuario)}</span>
+      <div class="fila" style="margin-top:6px"><select class="uRol" data-id="${x.id}"><option value="">Sin rol</option>${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${x.rol === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <label style="flex:0 0 auto;margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" class="uAct" data-id="${x.id}" ${x.activo ? 'checked' : ''}>Activo</label></div></div>
+      <button class="boton chico" data-acc="guardarUsuario" data-id="${x.id}">Guardar</button></li>`).join('')}</ul>`;
+    return;
+  }
+  if (sub === 'precios') {
+    const p = await q(sb.from('precio_madera').select('*,proveedor(nombre),especie(nombre)').order('proveedor_id').order('especie_id').order('espesor_pulg').order('largo_min'));
+    $app.innerHTML = t + `<button class="boton" data-acc="nuevoPrecio">+ Agregar precio</button>
+      <p class="nota">Corta = 3 a 6,9 pies · Larga = 7 a 99 pies. Para cambiar un precio desde una fecha, agregue uno nuevo con su fecha de vigencia: el sistema usa el más reciente.</p>
+      <div class="desliza"><table class="tabla"><tr><th>Proveedor</th><th>Especie</th><th>Espesor</th><th>Largo</th><th>$/pie</th><th>Desde</th><th></th></tr>
+      ${p.map(x => `<tr><td>${esc(x.proveedor?.nombre || 'GENERAL')}</td><td>${esc(x.especie.nombre)}</td><td>${num(x.espesor_pulg, 2)}"</td><td>${num(x.largo_min, 1)}–${num(x.largo_max, 1)}</td>
+      <td><input class="pPrecio" data-id="${x.precio_id}" value="${Number(x.precio_pie)}" inputmode="numeric" style="width:100px;padding:6px"></td><td>${x.vigente_desde}</td>
+      <td><button class="boton chico" data-acc="guardarPrecio" data-id="${x.precio_id}">✔</button> <button class="boton rojo chico" data-acc="borrarPrecio" data-id="${x.precio_id}">✘</button></td></tr>`).join('')}</table></div>`;
+    return;
+  }
+  if (sub === 'proveedores') {
+    $app.innerHTML = t + `<button class="boton" data-acc="nuevoProveedor">+ Agregar proveedor</button><ul class="lista">${m.proveedores.map(x => `<li><div class="crece"><b>${esc(x.nombre)}</b><br>
+      <div class="fila"><input class="pvNit" data-id="${x.proveedor_id}" value="${esc(x.nit || '')}" placeholder="NIT"><input class="pvTel" data-id="${x.proveedor_id}" value="${esc(x.telefono || '')}" placeholder="Teléfono"></div>
+      <label style="margin:6px 0 0;display:flex;gap:6px;align-items:center"><input type="checkbox" class="pvAct" data-id="${x.proveedor_id}" ${x.activo ? 'checked' : ''}>Activo</label></div>
+      <button class="boton chico" data-acc="guardarProv" data-id="${x.proveedor_id}">Guardar</button></li>`).join('')}</ul>`;
+    return;
+  }
+  const par = await q(sb.from('parametro').select('*').order('clave'));
+  $app.innerHTML = t + `<ul class="lista">${par.map(x => `<li><div class="crece"><b>${esc(x.descripcion || x.clave)}</b><br><input class="parV" data-k="${esc(x.clave)}" value="${esc(x.valor)}"></div>
+    <button class="boton chico" data-acc="guardarPar" data-k="${esc(x.clave)}">Guardar</button></li>`).join('')}</ul>`;
+}
+ACC.guardarUsuario = btn => conBoton(btn, async () => {
+  const id = btn.dataset.id;
+  await q(sb.from('perfiles').update({rol: document.querySelector(`.uRol[data-id="${id}"]`).value || null, activo: document.querySelector(`.uAct[data-id="${id}"]`).checked}).eq('id', id));
+  toast('Usuario actualizado');
+});
+ACC.crearUsuario = () => abrirModal(`<h3>Crear usuario</h3><label>Nombre completo</label><input id="cuNombre"><label>Usuario (para entrar)</label><input id="cuUsuario" autocapitalize="none" placeholder="ej. juan.perez">
+  <label>Contraseña inicial (mínimo 6)</label><input id="cuClave"><label>Rol</label><select id="cuRol">${Object.entries(ROLES).filter(([k]) => k !== 'ADMIN').map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}<option value="ADMIN">Administración</option></select>
+  <button class="boton" data-acc="guardarNuevoUsuario">Crear</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+ACC.guardarNuevoUsuario = btn => conBoton(btn, async () => {
+  if (!val('cuNombre') || !val('cuUsuario') || val('cuClave').length < 6) return toast('Complete nombre, usuario y contraseña de 6+ caracteres', 'alerta');
+  // cliente aparte para no cerrar la sesión de la administradora
+  const tmp = supabase.createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY, {auth: {persistSession: false, autoRefreshToken: false, storageKey: 'tmp-alta'}});
+  const {error} = await tmp.auth.signUp({email: emailDe(val('cuUsuario')), password: val('cuClave'), options: {data: {nombre: val('cuNombre')}}});
+  if (error) return toast(error.message.includes('registered') ? 'Ese usuario ya existe' : error.message, 'error');
+  const usuario = emailDe(val('cuUsuario')).split('@')[0];
+  await q(sb.from('perfiles').update({rol: val('cuRol')}).eq('usuario', usuario));
+  cerrarModal();
+  toast(`Usuario creado. Entregue a ${val('cuNombre')}: usuario "${usuario}" y su contraseña`, 'ok', 9000);
+  vConfig('usuarios');
+});
+ACC.guardarPrecio = btn => conBoton(btn, async () => {
+  const v = Number(document.querySelector(`.pPrecio[data-id="${btn.dataset.id}"]`).value);
+  if (!(v > 0)) return toast('Precio inválido', 'alerta');
+  await q(sb.from('precio_madera').update({precio_pie: v}).eq('precio_id', Number(btn.dataset.id))); toast('Precio actualizado'); CACHE.maestros = null;
+});
+ACC.borrarPrecio = btn => conBoton(btn, async () => {
+  if (!confirm('¿Eliminar este precio?')) return;
+  await q(sb.from('precio_madera').delete().eq('precio_id', Number(btn.dataset.id))); toast('Precio eliminado'); vConfig('precios');
+});
+ACC.nuevoPrecio = async () => {
+  const m = await maestros(true);
+  abrirModal(`<h3>Agregar precio</h3><label>Proveedor</label><select id="npProv"><option value="">General (cualquier proveedor)</option>${m.proveedores.map(p => `<option value="${p.proveedor_id}">${esc(p.nombre)}</option>`).join('')}</select>
+    <label>Especie</label><select id="npEsp">${m.especies.map(e => `<option value="${e.especie_id}">${e.nombre}</option>`).join('')}</select>
+    <label>Espesor</label><select id="npEspesor">${ESPESORES.map(e => `<option value="${e}">${e}"</option>`).join('')}</select>
+    <label>Largo</label><select id="npLargo"><option value="3|6.9">Corta (3 a 6 pies)</option><option value="7|99">Larga (7 pies o más)</option><option value="0|99">Cualquier largo</option></select>
+    <label>Precio por pie</label><input id="npPrecio" inputmode="numeric"><label>Vigente desde</label><input id="npDesde" type="date" value="${new Date().toISOString().slice(0, 10)}">
+    <button class="boton" data-acc="guardarNuevoPrecio">Guardar</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+};
+ACC.guardarNuevoPrecio = btn => conBoton(btn, async () => {
+  const [mn, mx] = val('npLargo').split('|').map(Number);
+  if (!(numVal('npPrecio') > 0)) return toast('Escriba el precio', 'alerta');
+  await q(sb.from('precio_madera').insert({proveedor_id: val('npProv') ? Number(val('npProv')) : null, especie_id: Number(val('npEsp')), espesor_pulg: Number(val('npEspesor')),
+    largo_min: mn, largo_max: mx, precio_pie: numVal('npPrecio'), vigente_desde: val('npDesde')}));
+  cerrarModal(); toast('Precio agregado'); vConfig('precios');
+});
+ACC.guardarProv = btn => conBoton(btn, async () => {
+  const id = btn.dataset.id;
+  await q(sb.from('proveedor').update({nit: document.querySelector(`.pvNit[data-id="${id}"]`).value || null, telefono: document.querySelector(`.pvTel[data-id="${id}"]`).value || null,
+    activo: document.querySelector(`.pvAct[data-id="${id}"]`).checked}).eq('proveedor_id', Number(id)));
+  toast('Proveedor actualizado'); CACHE.maestros = null;
+});
+ACC.guardarPar = btn => conBoton(btn, async () => {
+  await q(sb.from('parametro').update({valor: document.querySelector(`.parV[data-k="${btn.dataset.k}"]`).value}).eq('clave', btn.dataset.k)); toast('Parámetro actualizado'); CACHE.maestros = null;
+});
+
+/* ---------- arranque ---------- */
+if (!C.SUPABASE_URL || C.SUPABASE_URL.startsWith('PEGAR')) {
+  $app.innerHTML = '<div class="aviso rojo">Falta configurar la conexión a Supabase en config.js</div>';
+} else {
+  iniciar();
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
