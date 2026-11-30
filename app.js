@@ -407,8 +407,8 @@ async function mostrarRemision(id) {
   abrirModal(`<h3>Remisión ${r.consecutivo} – CWP → Macondo</h3><p>${fechaHora(r.fecha_despacho)} · ${est.length} estibas · <b>${num(total)} pies</b></p>
     <div class="desliza"><table class="tabla"><tr><th>Código</th><th>Especie</th><th>Esp.</th><th>Largo</th><th>Pies</th></tr>
     ${est.map(e => `<tr><td>${esc(e.codigo)}</td><td>${esc(e.especie.nombre)}</td><td>${num(e.espesor_pulg, 2)}"</td><td>${num(e.largo_pies, 1)}'</td><td>${num(e.pies_humedos)}</td></tr>`).join('')}</table></div>
-    <button class="boton" data-acc="imprimirRemision">🖨️ Imprimir para firma</button>
-    <button class="boton verde" data-acc="whatsRemision">Compartir por WhatsApp</button>
+    <button class="boton verde" data-acc="whatsRemision">Enviar a Macondo por WhatsApp</button>
+    <button class="boton sec" data-acc="imprimirRemision">🖨️ Imprimir (opcional)</button>
     <button class="boton sec" data-acc="cerrar">Cerrar</button>`);
 }
 ACC.imprimirRemision = () => {
@@ -424,7 +424,7 @@ ACC.whatsRemision = () => {
   const {r, est, total} = CACHE.remision;
   whatsapp(`*CWP – Remisión ${r.consecutivo} a Macondo*\n${fechaHora(r.fecha_despacho)}\nEntregó: ${r.conductor || ''}\n` +
     est.map(e => `${e.codigo} · ${e.especie.nombre} ${e.espesor_pulg}" × ${e.largo_pies}' · ${num(e.pies_humedos)} pies`).join('\n') +
-    `\n*Total: ${est.length} estibas · ${num(total)} pies*\nFavor confirmar recibido.`);
+    `\n*Total: ${est.length} estibas · ${num(total)} pies*\nFavor confirmar recibido respondiendo este mensaje.`);
 };
 
 /* =====================================================================
@@ -535,11 +535,11 @@ async function vSecado(sub = 'remisiones') {
   }));
 }
 ACC.confirmarRem = el => abrirModal(`<h3>Confirmar recibido · Remisión ${el.dataset.c}</h3>
-  <label>Nombre de quien firmó en Macondo</label><input id="cfNombre"><label>Fecha y hora del recibido</label><input id="cfFecha" type="datetime-local" value="${ahoraLocal()}">
-  <label>Foto de la remisión firmada</label><input id="cfFoto" type="file" accept="image/*" capture="environment">
+  <label>Nombre de quien confirmó en Macondo</label><input id="cfNombre"><label>Fecha y hora del recibido</label><input id="cfFecha" type="datetime-local" value="${ahoraLocal()}">
+  <label>Captura del WhatsApp donde Macondo confirma (opcional)</label><input id="cfFoto" type="file" accept="image/*">
   <button class="boton" data-acc="guardarConfRem" data-id="${el.dataset.id}">Confirmar</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
 ACC.guardarConfRem = btn => conBoton(btn, async () => {
-  if (!val('cfNombre')) return toast('Escriba quién firmó', 'alerta');
+  if (!val('cfNombre')) return toast('Escriba quién confirmó en Macondo', 'alerta');
   const foto = await subirFoto('cfFoto', 'remisiones');
   await rpc('fn_confirmar_remision', {p_rem: Number(btn.dataset.id), p_firmado_por: val('cfNombre'), p_fecha: aISO(val('cfFecha')), p_foto: foto});
   cerrarModal(); toast('Recibido confirmado'); vSecado('remisiones');
