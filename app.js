@@ -274,8 +274,9 @@ async function rutear() {
    RECEPCIÓN
    ===================================================================== */
 async function vRecepcion(sub = 'recibir') {
-  const t = pestanas([['recibir', 'Recibir estiba'], ['hoy', 'Recibidas hoy']], sub, 'recepcion');
+  const t = pestanas([['recibir', 'Recibir estiba'], ['hoy', 'Recibidas hoy'], ['sobrante', 'Sobrante de producción']], sub, 'recepcion');
   if (sub === 'hoy') return vRecibidasHoy(t);
+  if (sub === 'sobrante') return vSobrante(t);
   const m = await maestros(true);
   const provs = m.proveedores.filter(p => p.activo && p.nombre !== 'DEVOLUCIONES PRODUCCION');
   $app.innerHTML = t + `<div class="tarjeta">
@@ -353,6 +354,34 @@ ACC.registrarEstiba = btn => conBoton(btn, async () => {
 ACC.imprimirUltima = () => imprimirEtiqueta(CACHE.ultimaEtiqueta);
 ACC.otraEstiba = () => { cerrarModal(); vRecepcion('recibir'); };
 
+async function vSobrante(t) {
+  const m = await maestros(true);
+  $app.innerHTML = t + `<div class="tarjeta"><div class="aviso amarillo">Madera que sobró de producción y se volvió a medir en el inventario.
+    Recibe código nuevo, <b>no genera liquidación</b> y entra directo a Bodega 9 como madera seca.</div>
+    <label>Especie</label>${opciones('sbEsp', m.especies.map(e => e.nombre), 'ROBLE')}
+    <label>Código nuevo escrito en la estiba</label><input id="sbCod" autocapitalize="characters"><p class="nota" id="sbSug"></p>
+    <label>Espesor (pulgadas)</label>${opciones('sbEspesor', ESPESORES, '', '"')}
+    <label>Largo (pies)</label>${opciones('sbLargo', LARGOS, '')}
+    <div class="fila"><div><label>N.º de tablas</label><input id="sbTablas" inputmode="numeric"></div><div><label>Pies medidos</label><input id="sbPies" inputmode="decimal"></div></div>
+    <label>Código de la estiba de donde salió (opcional)</label><input id="sbOrigen" autocapitalize="characters">
+    <label>Observaciones</label><input id="sbObs">
+    <button class="boton" data-acc="guardarSobrante">Registrar sobrante en Bodega 9</button></div>`;
+  const sug = () => { const e = m.especies.find(x => x.nombre === opcionVal('sbEsp'));
+    document.getElementById('sbCod').placeholder = 'ej. ' + e.prefijo + (e.ultimo_consecutivo + 1);
+    document.getElementById('sbSug').textContent = `Último registrado de ${e.nombre}: ${e.prefijo}${e.ultimo_consecutivo}.`; };
+  document.getElementById('sbEsp').addEventListener('cambio', sug); sug();
+}
+ACC.guardarSobrante = btn => conBoton(btn, async () => {
+  const cod = val('sbCod').toUpperCase().replace(/\s/g, ''), esp = opcionVal('sbEsp'), espe = opcionVal('sbEspesor'), lar = opcionVal('sbLargo');
+  if (!cod) return toast('Escriba el código nuevo que se marcó en la estiba', 'alerta');
+  if (!espe || !lar || !numVal('sbTablas') || !numVal('sbPies')) return toast('Complete espesor, largo, tablas y pies', 'alerta');
+  const c = await rpc('fn_registrar_sobrante', {p_especie: esp, p_codigo: cod, p_espesor: Number(espe), p_largo: Number(lar), p_tablas: numVal('sbTablas'),
+    p_pies: numVal('sbPies'), p_usuario: PERFIL.usuario_id, p_estiba_origen: val('sbOrigen') || null, p_obs: val('sbObs') || null});
+  const txt = `*Sobrante de producción ingresado a Bodega 9*\n${c} · ${esp} ${espe}" × ${lar}' · ${num(numVal('sbTablas'))} tablas · ${num(numVal('sbPies'))} pies` +
+    (val('sbOrigen') ? `\nViene de ${val('sbOrigen').toUpperCase()}` : '') + '\nSin liquidación (devolución).' + firma();
+  location.hash.includes('b9') ? vB9('sobrante') : vRecepcion('sobrante');
+  avisoGrupo(`${c} registrado en Bodega 9`, txt);
+});
 async function vRecibidasHoy(t) {
   const d = await q(sb.from('estiba').select('codigo,espesor_pulg,largo_pies,num_tablas,pies_humedos,precio_pie,valor_compra,fecha_recepcion,proveedor(nombre),especie(nombre)')
     .gte('fecha_recepcion', hoy0()).order('fecha_recepcion', {ascending: false}));
@@ -625,7 +654,8 @@ ACC.despachoSeco = btn => conBoton(btn, async () => {
    BODEGA 9
    ===================================================================== */
 async function vB9(sub = 'recibir') {
-  const t = pestanas([['recibir', 'Recibir madera seca'], ['inventario', 'Inventario seco']], sub, 'b9');
+  const t = pestanas([['recibir', 'Recibir madera seca'], ['inventario', 'Inventario seco'], ['sobrante', 'Sobrante de producción']], sub, 'b9');
+  if (sub === 'sobrante') return vSobrante(t);
   if (sub === 'inventario') {
     const d = await todo('v_saldo_b9', '*', x => x.gt('saldo_pies', 0).order('fecha_entrada_b9'));
     CACHE.inv = d;
