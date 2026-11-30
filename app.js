@@ -454,7 +454,7 @@ async function verLiquidacion(consec) {
   const l = await q(sb.from('liquidacion').select('*').eq('consecutivo', consec).single());
   CACHE.liq = {d, l};
   const h = d[0] || {};
-  abrirModal(`<h3>Liquidación ${consec} · ${esc(h.proveedor || '')}</h3><p>${chip(l.estado === 'ENVIADA' ? 'AMARILLO' : 'VERDE')} ${l.estado}</p>
+  abrirModal(`<h3>Liquidación ${consec} · ${esc(h.proveedor || '')}</h3><p><span class="chip ${{ENVIADA: 'AMARILLO', AUTORIZADA: 'VERDE', PAGADA: 'gris', RECHAZADA: 'ROJO'}[l.estado]}">${esc(l.estado)}</span></p>
     <div class="desliza"><table class="tabla"><tr><th>Código</th><th>Especie</th><th>Esp.</th><th>Largo</th><th>Pies</th><th>$/pie</th><th>Valor</th></tr>
     ${d.map(x => `<tr><td>${esc(x.codigo)}</td><td>${esc(x.especie)}</td><td>${num(x.espesor_pulg, 2)}"</td><td>${num(x.largo_pies, 1)}'</td><td>${num(x.pies_humedos)}</td>
     <td>${pesos(x.precio_pie)}${x.precio_fuente === 'NEGOCIADO' ? ' *' : ''}</td><td>${pesos(x.valor_compra)}</td></tr>`).join('')}</table></div>
