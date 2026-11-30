@@ -146,6 +146,15 @@ function imprimirEtiqueta(e) {
      .et svg{width:90mm;height:auto}.dat{font-size:12px}.ley{font-size:9px;font-weight:700;margin-top:2px}`);
 }
 function whatsapp(texto) { window.open('https://wa.me/?text=' + encodeURIComponent(texto), '_blank'); }
+/* Después de cada movimiento: aviso listo para el grupo de WhatsApp */
+function avisoGrupo(titulo, texto) {
+  CACHE.avisoGrupo = texto;
+  abrirModal(`<div class="aviso verde">${esc(titulo)}</div><p class="nota">Mensaje para el grupo de WhatsApp:</p>
+    <pre style="white-space:pre-wrap;background:#f4efe6;border-radius:10px;padding:10px;font-size:14px">${esc(texto.replace(/\*/g, ''))}</pre>
+    <button class="boton verde" data-acc="enviarGrupo">Compartir en el grupo</button><button class="boton sec" data-acc="cerrar">Cerrar</button>`);
+}
+ACC.enviarGrupo = () => { whatsapp(CACHE.avisoGrupo); cerrarModal(); };
+const firma = () => `\n— ${PERFIL.nombre}, ${new Date().toLocaleString('es-CO', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'})}`;
 
 /* ---------- datos maestros (en memoria) ---------- */
 async function maestros(forzar = false) {
@@ -348,10 +357,14 @@ async function vRecibidasHoy(t) {
     .gte('fecha_recepcion', hoy0()).order('fecha_recepcion', {ascending: false}));
   CACHE.hoy = d;
   $app.innerHTML = t + `<p class="nota">${d.length} estibas · ${num(d.reduce((s, x) => s + Number(x.pies_humedos), 0))} pies</p>
+    ${d.length ? '<button class="boton verde" data-acc="resumenHoy" style="margin:0 0 12px">Compartir resumen del día en el grupo</button>' : ''}
     <ul class="lista">${d.map((x, i) => `<li><div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" × ${num(x.largo_pies, 1)}'<br>
     <span class="nota">${esc(x.proveedor.nombre)} · ${num(x.num_tablas)} tablas · ${num(x.pies_humedos)} pies · ${pesos(x.valor_compra)}</span></div>
     <button class="boton sec chico" data-acc="reimprimir" data-i="${i}">🖨️</button></li>`).join('') || '<li>Sin estibas hoy</li>'}</ul>`;
 }
+ACC.resumenHoy = () => { const d = CACHE.hoy;
+  whatsapp(`*CWP – Madera recibida hoy ${fecha(new Date())}*\n` + d.map(x => `${x.codigo} · ${x.especie.nombre} ${x.espesor_pulg}" × ${x.largo_pies}' · ${num(x.pies_humedos)} pies · ${x.proveedor.nombre}`).join('\n') +
+  `\n*Total: ${d.length} estibas · ${num(d.reduce((s, x) => s + Number(x.pies_humedos), 0))} pies*` + firma()); };
 ACC.reimprimir = el => { const x = CACHE.hoy[el.dataset.i];
   imprimirEtiqueta({codigo: x.codigo, especie: x.especie.nombre, espesor: x.espesor_pulg, largo: x.largo_pies, tablas: x.num_tablas, pies: x.pies_humedos, proveedor: x.proveedor.nombre, fecha: x.fecha_recepcion}); };
 
@@ -516,7 +529,7 @@ async function vSecado(sub = 'remisiones') {
     const d = await q(sb.from('carga_horno').select('carga_id,horno,consecutivo_carga_macondo,fecha_encendido,carga_horno_detalle(consecutivo_macondo,estiba(codigo,pies_humedos))').is('fecha_apagado', null).order('fecha_encendido'));
     $app.innerHTML = t + `<ul class="lista">${d.map(x => `<li><div class="crece"><b>Horno ${esc(x.horno)}</b> · carga ${esc(x.consecutivo_carga_macondo || '')}<br>
       <span class="nota">Encendido ${fechaHora(x.fecha_encendido)} · ${dias(x.fecha_encendido)} días · ${x.carga_horno_detalle.length} estibas · ${num(x.carga_horno_detalle.reduce((s, e) => s + Number(e.estiba.pies_humedos), 0))} pies</span></div>
-      <button class="boton chico" data-acc="apagarHorno" data-id="${x.carga_id}">Apagado</button></li>`).join('') || '<li>No hay hornos encendidos registrados</li>'}</ul>`;
+      <button class="boton chico" data-acc="apagarHorno" data-id="${x.carga_id}" data-h="${esc(x.horno)}">Apagado</button></li>`).join('') || '<li>No hay hornos encendidos registrados</li>'}</ul>`;
     return;
   }
   const d = await q(sb.from('estiba').select('codigo,consecutivo_macondo,espesor_pulg,largo_pies,pies_humedos,especie(nombre)').eq('estado', 'SECA_MACONDO').order('codigo'));
@@ -537,12 +550,13 @@ async function vSecado(sub = 'remisiones') {
 ACC.confirmarRem = el => abrirModal(`<h3>Confirmar recibido · Remisión ${el.dataset.c}</h3>
   <label>Nombre de quien confirmó en Macondo</label><input id="cfNombre"><label>Fecha y hora del recibido</label><input id="cfFecha" type="datetime-local" value="${ahoraLocal()}">
   <label>Captura del WhatsApp donde Macondo confirma (opcional)</label><input id="cfFoto" type="file" accept="image/*">
-  <button class="boton" data-acc="guardarConfRem" data-id="${el.dataset.id}">Confirmar</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+  <button class="boton" data-acc="guardarConfRem" data-id="${el.dataset.id}" data-c="${el.dataset.c}">Confirmar</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
 ACC.guardarConfRem = btn => conBoton(btn, async () => {
   if (!val('cfNombre')) return toast('Escriba quién confirmó en Macondo', 'alerta');
   const foto = await subirFoto('cfFoto', 'remisiones');
   await rpc('fn_confirmar_remision', {p_rem: Number(btn.dataset.id), p_firmado_por: val('cfNombre'), p_fecha: aISO(val('cfFecha')), p_foto: foto});
-  cerrarModal(); toast('Recibido confirmado'); vSecado('remisiones');
+  vSecado('remisiones');
+  avisoGrupo('Recibido confirmado', `*Macondo recibió la remisión ${btn.dataset.c}*\nConfirmó: ${val('cfNombre')}` + firma());
 });
 ACC.ingresoHorno = btn => conBoton(btn, async () => {
   const sel = [...document.querySelectorAll('.hSel:checked')].map(c => c.value);
@@ -551,13 +565,15 @@ ACC.ingresoHorno = btn => conBoton(btn, async () => {
   if (cons.some(x => !x)) return toast('Cada estiba marcada necesita su consecutivo de Macondo', 'alerta');
   if (!val('hHorno')) return toast('Escriba el horno', 'alerta');
   await rpc('fn_ingreso_horno', {p_horno: val('hHorno'), p_carga_macondo: val('hCarga') || null, p_codigos: sel, p_consec_macondo: cons, p_encendido: aISO(val('hFecha'))});
-  toast(`${sel.length} estibas en horno`); vSecado('horno');
+  const txt = `*Ingreso a horno – Macondo ${val('hHorno')}*${val('hCarga') ? ' · carga ' + val('hCarga') : ''}\nEncendido: ${fechaHora(aISO(val('hFecha')))}\n` + sel.map((c, i) => `${c} → ${cons[i]}`).join('\n') + `\n*${sel.length} estibas*` + firma();
+  vSecado('horno'); avisoGrupo(`${sel.length} estibas en horno`, txt);
 });
 ACC.apagarHorno = el => abrirModal(`<h3>Apagado de horno</h3><label>Fecha y hora de apagado (reportada)</label><input id="apFecha" type="datetime-local" value="${ahoraLocal()}">
-  <button class="boton" data-acc="guardarApagado" data-id="${el.dataset.id}">Registrar apagado</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+  <button class="boton" data-acc="guardarApagado" data-id="${el.dataset.id}" data-h="${esc(el.dataset.h)}">Registrar apagado</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
 ACC.guardarApagado = btn => conBoton(btn, async () => {
   await rpc('fn_apagar_horno', {p_carga: Number(btn.dataset.id), p_apagado: aISO(val('apFecha'))});
-  cerrarModal(); toast('Horno apagado: estibas secas en Macondo'); vSecado('hornos');
+  const txt = `*Horno ${btn.dataset.h} apagado – Macondo*\nApagado: ${fechaHora(aISO(val('apFecha')))}\nLas estibas quedan secas en Macondo, pendientes de despacho a CWP.` + firma();
+  vSecado('hornos'); avisoGrupo('Horno apagado', txt);
 });
 ACC.despachoSeco = btn => conBoton(btn, async () => {
   const sel = [...document.querySelectorAll('.sSel:checked')].map(c => c.value);
@@ -569,7 +585,9 @@ ACC.despachoSeco = btn => conBoton(btn, async () => {
   const rec = await rpc('fn_despacho_seco', {p_documento: val('sDoc'), p_codigos: sel, p_pies_secos: pies, p_humedad: hum});
   const foto = await subirFoto('sFoto', 'despachos_secos');
   if (foto) await rpc('fn_soporte_despacho_seco', {p_rec: rec, p_foto: foto});
-  toast('Despacho seco registrado: pendiente de recibido en Bodega 9'); vSecado('seco');
+  const txt = `*Macondo despacha madera seca – documento ${val('sDoc')}*\n` + sel.map((c, i) => `${c} · ${num(pies[i])} pies secos${hum[i] != null ? ' · ' + hum[i] + '% hum.' : ''}`).join('\n') +
+    `\n*Total: ${sel.length} estibas · ${num(pies.reduce((a, b) => a + b, 0))} pies*\nPendiente de recibido en Bodega 9.` + firma();
+  vSecado('seco'); avisoGrupo('Despacho seco registrado', txt);
 });
 
 /* =====================================================================
@@ -597,20 +615,20 @@ async function vB9(sub = 'recibir') {
     <div class="desliza" style="margin-top:8px"><table class="tabla"><tr><th>Código</th><th>Especie</th><th>Esp.</th><th>Húmeda</th><th>Seca</th><th>Merma</th><th>Hum.</th></tr>
     ${x.recepcion_seca_detalle.map(d => `<tr><td>${esc(d.estiba.codigo)}</td><td>${esc(d.estiba.especie.nombre)}</td><td>${num(d.estiba.espesor_pulg, 2)}"</td><td>${num(d.estiba.pies_humedos)}</td><td>${num(d.pies_secos)}</td>
     <td>${(100 * (1 - d.pies_secos / d.estiba.pies_humedos)).toFixed(1)}%</td><td>${d.humedad_pct ?? ''}${d.humedad_pct != null ? '%' : ''}</td></tr>`).join('')}</table></div>
-    <button class="boton verde" data-acc="recibirB9" data-id="${x.recepcion_id}">Recibido a satisfacción</button>
-    <button class="boton sec" data-acc="novedadB9" data-id="${x.recepcion_id}">Recibir con novedad</button></div>`).join('') || '<div class="aviso verde">No hay despachos secos pendientes por recibir.</div>'}`;
+    <button class="boton verde" data-acc="recibirB9" data-id="${x.recepcion_id}" data-doc="${esc(x.documento_macondo)}">Recibido a satisfacción</button>
+    <button class="boton sec" data-acc="novedadB9" data-id="${x.recepcion_id}" data-doc="${esc(x.documento_macondo)}">Recibir con novedad</button></div>`).join('') || '<div class="aviso verde">No hay despachos secos pendientes por recibir.</div>'}`;
 }
 ACC.recibirB9 = btn => conBoton(btn, async () => {
   await rpc('fn_recibir_seca_b9', {p_rec: Number(btn.dataset.id), p_usuario: PERFIL.usuario_id, p_satisfaccion: true, p_obs: null});
-  toast('Madera seca ingresada a Bodega 9'); vB9('recibir');
+  vB9('recibir'); avisoGrupo('Madera seca ingresada a Bodega 9', `*Recibido a satisfacción en Bodega 9*\nDocumento Macondo ${btn.dataset.doc}` + firma());
 });
 ACC.novedadB9 = el => abrirModal(`<h3>Recibir con novedad</h3><div class="aviso amarillo">La madera NO entrará al inventario de Bodega 9 hasta que gerencia resuelva la novedad.</div>
   <label>Describa la novedad</label><textarea id="nvObs" rows="3"></textarea>
-  <button class="boton rojo" data-acc="guardarNovedad" data-id="${el.dataset.id}">Registrar novedad</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+  <button class="boton rojo" data-acc="guardarNovedad" data-id="${el.dataset.id}" data-doc="${esc(el.dataset.doc)}">Registrar novedad</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
 ACC.guardarNovedad = btn => conBoton(btn, async () => {
   if (!val('nvObs')) return toast('Describa la novedad', 'alerta');
   await rpc('fn_recibir_seca_b9', {p_rec: Number(btn.dataset.id), p_usuario: PERFIL.usuario_id, p_satisfaccion: false, p_obs: val('nvObs')});
-  cerrarModal(); toast('Novedad registrada', 'alerta'); vB9('recibir');
+  vB9('recibir'); avisoGrupo('Novedad registrada', `*NOVEDAD en recibido de madera seca*\nDocumento Macondo ${btn.dataset.doc}\n${val('nvObs')}` + firma());
 });
 
 /* =====================================================================
@@ -646,7 +664,8 @@ ACC.pedirMadera = btn => conBoton(btn, async () => {
   if (!val('pOp') || !opcionVal('pEspesor') || !numVal('pPies')) return toast('Complete OP, espesor y pies', 'alerta');
   await q(sb.from('solicitud_madera').insert({op: val('pOp'), especie_id: m.especieId(opcionVal('pEsp')), espesor_pulg: Number(opcionVal('pEspesor')),
     largo_pies: lar === 'Cualquiera' ? null : Number(lar), pies_solicitados: numVal('pPies'), solicitado_por: PERFIL.usuario_id}));
-  toast('Solicitud enviada'); vProduccion('pedir');
+  const txt = `*Producción pide madera*\nOP ${val('pOp')} · ${opcionVal('pEsp')} ${opcionVal('pEspesor')}"${lar === 'Cualquiera' ? '' : ' × ' + lar + "'"} · ${num(numVal('pPies'))} pies` + firma();
+  vProduccion('pedir'); avisoGrupo('Solicitud enviada a Bodega 9', txt);
 });
 ACC.anularSol = btn => conBoton(btn, async () => { await q(sb.from('solicitud_madera').update({estado: 'ANULADA'}).eq('solicitud_id', Number(btn.dataset.id))); toast('Solicitud anulada'); vProduccion('pedir'); });
 ACC.cerrarOP = btn => conBoton(btn, async () => { if (!confirm('¿Cerrar la OP ' + btn.dataset.op + '?')) return; await q(sb.from('orden_produccion').update({estado: 'CERRADA'}).eq('op', btn.dataset.op)); toast('OP cerrada'); vProduccion('plan'); });
@@ -696,6 +715,7 @@ async function vEntregas(sub = 'solicitudes', extra) {
 async function atenderSolicitud(id) {
   const s = await q(sb.from('solicitud_madera').select('*,especie(nombre),orden_produccion(cliente,referencia)').eq('solicitud_id', id).single());
   if (s.estado !== 'ABIERTA') { $app.innerHTML = `<div class="aviso verde">Solicitud ya atendida.</div><button class="boton" data-acc="ir" data-ruta="entregas">Volver</button>`; return; }
+  CACHE.solActual = s;
   const p = await rpc('fn_proponer_estibas', {p_solicitud: id});
   const ent = -(await q(sb.from('movimiento_b9').select('pies').eq('solicitud_id', id))).reduce((a, mv) => a + Number(mv.pies), 0);
   $app.innerHTML = `<button class="boton sec chico" data-acc="ir" data-ruta="entregas">← Solicitudes</button>
@@ -715,8 +735,9 @@ ACC.escEntrega = async () => { const c = await escanear(); if (c) document.getEl
 ACC.entregar = btn => conBoton(btn, async () => {
   if (!val('enCod')) return toast('Escanee o escriba el código', 'alerta');
   const r = await rpc('fn_entregar_estiba', {p_solicitud: Number(btn.dataset.id), p_codigo: val('enCod').toUpperCase(), p_pies: numVal('enPies'), p_usuario: PERFIL.usuario_id, p_obs: null});
-  toast(r, r.includes('ALERTA') ? 'alerta' : 'ok', 8000);
-  atenderSolicitud(Number(btn.dataset.id));
+  const cod = val('enCod').toUpperCase(), op = CACHE.solActual?.op || '';
+  await atenderSolicitud(Number(btn.dataset.id));
+  avisoGrupo(r, `*Entrega de madera a producción*\nOP ${op} · estiba ${cod}${numVal('enPies') ? ' · ' + num(numVal('enPies')) + ' pies' : ''}${r.includes('ALERTA') ? '\n⚠️ ' + r : ''}` + firma());
 });
 ACC.escDev = async () => { const c = await escanear(); if (c) document.getElementById('dvCod').value = c; };
 ACC.guardarDev = btn => conBoton(btn, async () => {
