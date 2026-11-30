@@ -870,12 +870,29 @@ async function vPanel() {
     <h3>Macondo en detalle</h3><div class="cifras">${macondoDetalle(cargas, enMac)}</div>
     <h3>Inventario en pies</h3>${Object.entries(tot).map(([e, v]) => `<div class="tarjeta"><b>${esc(e)}</b><div class="cifras" style="margin-top:8px">
       <div class="cifra"><b>${num(v.humedo)}</b><span>Húmedo en patio</span></div><div class="cifra"><b>${num(v.macondo)}</b><span>En Macondo</span></div>
-      <div class="cifra"><b>${num(v.seco)}</b><span>Seco en Bodega 9</span></div><div class="cifra"><b>${num(v.humedo + v.macondo + v.seco)}</b><span>Total</span></div></div></div>`).join('')}
+      <div class="cifra"><b>${num(v.seco)}</b><span>Seco en Bodega 9</span></div><div class="cifra"><b>${num(v.humedo + v.macondo + v.seco)}</b><span>Total</span></div></div>
+      <div style="margin-top:12px">${opciones('mz_' + e, ['Todo', 'Húmedo', 'Macondo', 'Seco B9'], 'Todo')}</div><div id="tz_${e}" style="margin-top:10px"></div></div>`).join('')}
     <h3>Pendientes con Macondo</h3><ul class="lista">${pend.map(p => `<li><div class="crece"><b>${esc(p.pendiente)}</b> · ${esc(p.documento)}<br><span class="nota">desde ${fechaHora(p.desde)} (${dias(p.desde)} días) · ${p.estibas} estibas</span></div></li>`).join('') || '<li>Sin pendientes</li>'}</ul>
     <h3>Merma de secado fuera de tolerancia</h3><ul class="lista">${merma.map(x => `<li><div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.proveedor)} · <b style="color:var(--rojo)">${x.merma_secado_pct}%</b><br><span class="nota">${num(x.pies_humedos)} → ${num(x.pies_secos)} pies</span></div></li>`).join('') || '<li>Sin alertas</li>'}</ul>
     <h3>Cumplimiento FIFO del montacargas</h3><ul class="lista">${fifo.map(x => `<li><div class="crece">Semana ${fecha(x.semana)} · ${x.fifo_ok} de ${x.entregas} entregas</div><b>${x.pct_fifo}%</b></li>`).join('') || '<li>Sin entregas aún</li>'}</ul>
     <h3>Compras con precio negociado</h3><ul class="lista">${neg.map(x => `<li><div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.proveedor)} · ${fecha(x.fecha)}<br><span class="nota">${pesos(x.precio_negociado)} vs lista ${x.mejor_precio_lista ? pesos(x.mejor_precio_lista) : '—'} · ${num(x.pies_humedos)} pies</span></div></li>`).join('') || '<li>Ninguna</li>'}</ul>
     <button class="boton azul" data-acc="exportar">⬇️ Exportar todo a Excel</button>`;
+  Object.keys(tot).forEach(e => {
+    const pintar = () => document.getElementById('tz_' + e).innerHTML = matrizInventario(inv, e, opcionVal('mz_' + e));
+    document.getElementById('mz_' + e).addEventListener('cambio', pintar); pintar();
+  });
+}
+function matrizInventario(inv, especie, etapa) {
+  const grupo = e => ['HUMEDA', 'AUTORIZADA'].includes(e) ? 'Húmedo' : e === 'EN_B9' ? 'Seco B9' : 'Macondo';
+  const filas = inv.filter(x => x.especie === especie && (etapa === 'Todo' || grupo(x.estado) === etapa));
+  const espesores = [...new Set(filas.map(x => Number(x.espesor_pulg)))].sort((a, b) => a - b);
+  const largos = [...new Set(filas.map(x => Number(x.largo_pies)))].sort((a, b) => a - b);
+  const val = (es, la) => filas.filter(x => Number(x.espesor_pulg) === es && Number(x.largo_pies) === la).reduce((s, x) => s + Number(x.pies || 0), 0);
+  if (!filas.length) return '<p class="nota">Sin inventario en esta etapa.</p>';
+  const totLargo = largos.map(la => espesores.reduce((s, es) => s + val(es, la), 0));
+  return `<div class="desliza"><table class="tabla"><tr><th>Espesor</th>${largos.map(l => `<th class="derecha">${num(l, 1)}'</th>`).join('')}<th class="derecha">Total</th></tr>
+    ${espesores.map(es => { const fila = largos.map(la => val(es, la)); return `<tr><th>${num(es, 2)}"</th>${fila.map(v => `<td class="derecha">${v ? num(v) : '·'}</td>`).join('')}<th class="derecha">${num(fila.reduce((a, b) => a + b, 0))}</th></tr>`; }).join('')}
+    <tr><th>Total</th>${totLargo.map(v => `<th class="derecha">${num(v)}</th>`).join('')}<th class="derecha">${num(totLargo.reduce((a, b) => a + b, 0))}</th></tr></table></div>`;
 }
 ACC.verSem = el => {
   const l = CACHE.sem[el.dataset.s], orden = {ROJO: 0, AMARILLO: 1, VERDE: 2};
