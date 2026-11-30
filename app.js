@@ -714,7 +714,8 @@ async function vEntregas(sub = 'solicitudes', extra) {
   const s = await q(sb.from('solicitud_madera').select('solicitud_id,op,fecha,espesor_pulg,largo_pies,pies_solicitados,especie(nombre),orden_produccion(cliente,referencia)').eq('estado', 'ABIERTA').order('fecha'));
   const ids = s.map(x => x.solicitud_id);
   const movs = ids.length ? await q(sb.from('movimiento_b9').select('solicitud_id,pies').in('solicitud_id', ids)) : [];
-  $app.innerHTML = t + `<ul class="lista">${s.map(x => { const ent = -movs.filter(mv => mv.solicitud_id === x.solicitud_id).reduce((a, mv) => a + Number(mv.pies), 0);
+  $app.innerHTML = t + `<button class="boton" data-acc="nuevoPedido" style="margin:0 0 12px">+ Nuevo pedido de producción</button>
+    <ul class="lista">${s.map(x => { const ent = -movs.filter(mv => mv.solicitud_id === x.solicitud_id).reduce((a, mv) => a + Number(mv.pies), 0);
     return `<li><div class="crece"><b>${esc(x.op)}</b> · ${esc(x.orden_produccion?.cliente || '')} · ${esc(x.orden_produccion?.referencia || '')}<br>
     ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}"${x.largo_pies ? ' × ' + num(x.largo_pies, 1) + "'" : ''} · <b>${num(x.pies_solicitados)} pies</b>${ent ? ` · entregado ${num(ent)}` : ''}<br>
     <span class="nota">${fechaHora(x.fecha)}</span></div><button class="boton chico" data-acc="ir" data-ruta="entregas/atender/${x.solicitud_id}">Atender</button></li>`; }).join('') || '<li>No hay solicitudes abiertas</li>'}</ul>`;
@@ -738,6 +739,33 @@ async function atenderSolicitud(id) {
     <label>Pies entregados (vacío = la estiba completa)</label><input id="enPies" inputmode="decimal">
     <button class="boton verde" data-acc="entregar" data-id="${id}">Confirmar entrega</button></div>`;
 }
+ACC.nuevoPedido = async () => {
+  const m = await maestros();
+  const ops = await q(sb.from('orden_produccion').select('op,cliente,referencia').in('estado', ['PLANEADA', 'EN_PROCESO']).order('op', {ascending: false}));
+  abrirModal(`<h3>Pedido de producción</h3><p class="nota">Lo que producción le pidió (en persona o por el grupo).</p>
+    <label>OP</label><select id="npOp"><option value="">— Seleccione —</option>${ops.map(o => `<option value="${esc(o.op)}">${esc(o.op)} · ${esc(o.cliente)} · ${esc(o.referencia)}</option>`).join('')}<option value="__nueva">+ OP nueva…</option></select>
+    <div id="npNueva" class="oculto"><label>Número de OP</label><input id="npNum" autocapitalize="characters">
+      <label>Cliente</label><select id="npCli">${CLIENTES.map(c => `<option>${c}</option>`).join('')}</select><label>Referencia</label><input id="npRef"></div>
+    <label>Especie</label>${opciones('npEsp', m.especies.map(e => e.nombre), 'ROBLE')}
+    <label>Espesor</label>${opciones('npEspesor', ESPESORES, '', '"')}
+    <label>Largo (opcional)</label>${opciones('npLargo', ['Cualquiera', ...LARGOS], 'Cualquiera')}
+    <label>Pies que pidieron</label><input id="npPies" inputmode="decimal">
+    <button class="boton" data-acc="guardarPedido">Registrar y ver qué estiba entregar</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+  document.getElementById('npOp').addEventListener('change', e => document.getElementById('npNueva').classList.toggle('oculto', e.target.value !== '__nueva'));
+};
+ACC.guardarPedido = btn => conBoton(btn, async () => {
+  const m = await maestros(), lar = opcionVal('npLargo');
+  let op = val('npOp');
+  if (!op || !opcionVal('npEspesor') || !numVal('npPies')) return toast('Complete OP, espesor y pies', 'alerta');
+  if (op === '__nueva') {
+    op = val('npNum').toUpperCase();
+    if (!op || !val('npRef')) return toast('Escriba número de OP y referencia', 'alerta');
+    await q(sb.from('orden_produccion').insert({op, cliente: val('npCli'), referencia: val('npRef'), cantidad: 0, fecha_programada: new Date().toISOString().slice(0, 10)}));
+  }
+  const s = await q(sb.from('solicitud_madera').insert({op, especie_id: m.especieId(opcionVal('npEsp')), espesor_pulg: Number(opcionVal('npEspesor')),
+    largo_pies: lar === 'Cualquiera' ? null : Number(lar), pies_solicitados: numVal('npPies'), solicitado_por: PERFIL.usuario_id}).select('solicitud_id').single());
+  cerrarModal(); location.hash = '#/entregas/atender/' + s.solicitud_id;
+});
 ACC.escEntrega = async () => { const c = await escanear(); if (c) document.getElementById('enCod').value = c; };
 ACC.entregar = btn => conBoton(btn, async () => {
   if (!val('enCod')) return toast('Escanee o escriba el código', 'alerta');
