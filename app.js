@@ -24,7 +24,7 @@ const hoy0 = () => { const d = new Date(); d.setHours(0,0,0,0); return d.toISOSt
 const ESPESORES = [1, 1.5, 2, 2.5];
 const LARGOS = [3, 4, 5, 6, 7, 8, 9, 10];
 const CLIENTES = ['MUEBLES TAMARA', 'INDUSTRIAS METALMAD', 'ARTECOSTA', 'MUEBLES Y AMBIENTES', 'CESMAR', 'TUCURINCA', 'CASTOR'];
-const ROLES = {ADMIN:'Administración', RECEPCION:'Recepción', COMPRAS:'Compras y recepción', SECADO:'Secado (Macondo)',
+const ROLES = {ADMIN:'Administración', RECEPCION:'Recepción', COMPRAS:'Compras, recepción y secado', SECADO:'Secado (Macondo)',
                ALMACEN_B9:'Yalero (Bodega 9)', PRODUCCION:'Producción', MONTACARGAS:'Montacargas'};
 const ESTADOS = {HUMEDA:'Húmeda – por liquidar', AUTORIZADA:'Húmeda – lista para Macondo', EN_TRANSITO:'En camino a Macondo',
   EN_MACONDO:'En Macondo', EN_HORNO:'En horno', SECA_MACONDO:'Seca en Macondo', EN_B9:'En bodega 9', AGOTADA:'Agotada'};
@@ -240,7 +240,7 @@ const MODULOS = [
   {id: 'recepcion', nombre: 'Recibir madera', icono: '🪵', roles: ['RECEPCION', 'COMPRAS'], f: vRecepcion},
   {id: 'despacho', nombre: 'Despachar a Macondo', icono: '🚚', roles: ['ALMACEN_B9', 'SECADO'], f: vDespacho},
   {id: 'compras', nombre: 'Liquidaciones', icono: '💵', roles: ['COMPRAS'], f: vCompras},
-  {id: 'secado', nombre: 'Secado (Macondo)', icono: '🔥', roles: ['SECADO'], f: vSecado},
+  {id: 'secado', nombre: 'Secado (Macondo)', icono: '🔥', roles: ['SECADO', 'COMPRAS'], f: vSecado},
   {id: 'b9', nombre: 'Bodega 9', icono: '🏭', roles: ['ALMACEN_B9'], f: vB9},
   {id: 'produccion', nombre: 'Producción', icono: '📋', roles: ['PRODUCCION'], f: vProduccion},
   {id: 'entregas', nombre: 'Entregas montacargas', icono: '🚜', roles: ['MONTACARGAS', 'ALMACEN_B9'], f: vEntregas},
@@ -504,7 +504,7 @@ ACC.imprimirLiq = () => imprimir('Liquidación', `<pre style="font-size:14px;whi
    SECADO (lo registra personal de CWP con los reportes de Macondo)
    ===================================================================== */
 async function vSecado(sub = 'remisiones') {
-  const t = pestanas([['remisiones', 'Recibido Macondo'], ['horno', 'Ingreso a horno'], ['hornos', 'Hornos encendidos'], ['seco', 'Despacho seco']], sub, 'secado');
+  const t = pestanas([['remisiones', 'Recibido Macondo'], ['horno', 'Ingreso a cámara'], ['hornos', 'Cámaras en secado'], ['seco', 'Despacho seco']], sub, 'secado');
   const m = await maestros();
   if (sub === 'remisiones') {
     const r = await q(sb.from('remision_macondo').select('remision_id,consecutivo,fecha_despacho,placa,remision_macondo_detalle(estiba(codigo,pies_humedos))').is('fecha_firma', null).order('remision_id'));
@@ -516,26 +516,27 @@ async function vSecado(sub = 'remisiones') {
   }
   if (sub === 'horno') {
     const d = await q(sb.from('estiba').select('codigo,espesor_pulg,largo_pies,pies_humedos,especie(nombre)').eq('estado', 'EN_MACONDO').order('codigo'));
-    $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Marque las estibas que Macondo reportó dentro del horno y escriba el consecutivo que Macondo le dio a cada una.</p>
+    $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Con el reporte de Macondo: escriba la cámara de secado y marque los códigos que ingresaron (o escanéelos). Escriba al lado de cada una su código PKT de Macondo.</p>
+      <div class="fila"><div><label>Cámara de secado</label><input id="hHorno" placeholder="ej. Cámara 3"></div><div><label>N.º de reporte Macondo (opcional)</label><input id="hCarga"></div></div>
+      <button class="boton azul" data-acc="escHorno" style="margin-bottom:10px">📷 Escanear o escribir código</button>
       <ul class="lista">${d.map(x => `<li><input type="checkbox" class="hSel" value="${esc(x.codigo)}"><div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" × ${num(x.largo_pies, 1)}' · ${num(x.pies_humedos)} pies
-      <input class="hCons" data-c="${esc(x.codigo)}" placeholder="Consecutivo Macondo" style="margin-top:6px"></div></li>`).join('') || '<li>No hay estibas en patio de Macondo</li>'}</ul>
-      <div class="fila"><div><label>Horno de Macondo</label><input id="hHorno" placeholder="ej. H1"></div><div><label>N.º de carga Macondo</label><input id="hCarga"></div></div>
-      <label>Fecha y hora de encendido (reportada)</label><input id="hFecha" type="datetime-local" value="${ahoraLocal()}">
-      <button class="boton" data-acc="ingresoHorno">Registrar ingreso a horno</button></div>`;
+      <input class="hCons" data-c="${esc(x.codigo)}" placeholder="PKT de Macondo (ej. PKT1234)" autocapitalize="characters" style="margin-top:6px"></div></li>`).join('') || '<li>No hay estibas en patio de Macondo</li>'}</ul>
+      <label>Fecha y hora de ingreso (reportada)</label><input id="hFecha" type="datetime-local" value="${ahoraLocal()}">
+      <button class="boton" data-acc="ingresoHorno">Registrar ingreso a cámara</button></div>`;
     document.querySelectorAll('.hCons').forEach(i => i.addEventListener('input', () => { const c = document.querySelector(`.hSel[value="${i.dataset.c}"]`); if (i.value) c.checked = true; }));
     return;
   }
   if (sub === 'hornos') {
     const d = await q(sb.from('carga_horno').select('carga_id,horno,consecutivo_carga_macondo,fecha_encendido,carga_horno_detalle(consecutivo_macondo,estiba(codigo,pies_humedos))').is('fecha_apagado', null).order('fecha_encendido'));
-    $app.innerHTML = t + `<ul class="lista">${d.map(x => `<li><div class="crece"><b>Horno ${esc(x.horno)}</b> · carga ${esc(x.consecutivo_carga_macondo || '')}<br>
-      <span class="nota">Encendido ${fechaHora(x.fecha_encendido)} · ${dias(x.fecha_encendido)} días · ${x.carga_horno_detalle.length} estibas · ${num(x.carga_horno_detalle.reduce((s, e) => s + Number(e.estiba.pies_humedos), 0))} pies</span></div>
-      <button class="boton chico" data-acc="apagarHorno" data-id="${x.carga_id}" data-h="${esc(x.horno)}">Apagado</button></li>`).join('') || '<li>No hay hornos encendidos registrados</li>'}</ul>`;
+    $app.innerHTML = t + `<ul class="lista">${d.map(x => `<li><div class="crece"><b>${esc(x.horno)}</b>${x.consecutivo_carga_macondo ? ' · reporte ' + esc(x.consecutivo_carga_macondo) : ''}<br>
+      <span class="nota">Ingresó ${fechaHora(x.fecha_encendido)} · ${dias(x.fecha_encendido)} días · ${x.carga_horno_detalle.length} estibas · ${num(x.carga_horno_detalle.reduce((s, e) => s + Number(e.estiba.pies_humedos), 0))} pies</span></div>
+      <button class="boton chico" data-acc="apagarHorno" data-id="${x.carga_id}" data-h="${esc(x.horno)}">Terminó secado</button></li>`).join('') || '<li>No hay cámaras en secado</li>'}</ul>`;
     return;
   }
   const d = await q(sb.from('estiba').select('codigo,consecutivo_macondo,espesor_pulg,largo_pies,pies_humedos,especie(nombre)').eq('estado', 'SECA_MACONDO').order('codigo'));
   const mmax = Number(m.par.merma_max_pct || 8);
   $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Según el documento de despacho de Macondo: marque las estibas, y escriba los pies secos medidos y la humedad final.</p>
-    <ul class="lista">${d.map(x => `<li><input type="checkbox" class="sSel" value="${esc(x.codigo)}"><div class="crece"><b>${esc(x.codigo)}</b> (${esc(x.consecutivo_macondo || '')}) · ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" · húmeda ${num(x.pies_humedos)} pies
+    <ul class="lista">${d.map(x => `<li><input type="checkbox" class="sSel" value="${esc(x.codigo)}"><div class="crece"><b>${esc(x.codigo)}</b> · PKT ${esc(x.consecutivo_macondo || '—')} · ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" · húmeda ${num(x.pies_humedos)} pies
     <div class="fila" style="margin-top:6px"><input class="sPies" data-c="${esc(x.codigo)}" data-h="${x.pies_humedos}" placeholder="Pies secos" inputmode="decimal"><input class="sHum" data-c="${esc(x.codigo)}" placeholder="% humedad" inputmode="decimal"></div>
     <span class="nota sMerma" data-c="${esc(x.codigo)}"></span></div></li>`).join('') || '<li>No hay estibas secas en Macondo</li>'}</ul>
     <label>N.º de documento de Macondo</label><input id="sDoc"><label>Foto del documento (opcional)</label><input id="sFoto" type="file" accept="image/*" capture="environment">
@@ -561,19 +562,25 @@ ACC.guardarConfRem = btn => conBoton(btn, async () => {
 ACC.ingresoHorno = btn => conBoton(btn, async () => {
   const sel = [...document.querySelectorAll('.hSel:checked')].map(c => c.value);
   if (!sel.length) return toast('Marque las estibas', 'alerta');
-  const cons = sel.map(c => document.querySelector(`.hCons[data-c="${c}"]`).value.trim());
-  if (cons.some(x => !x)) return toast('Cada estiba marcada necesita su consecutivo de Macondo', 'alerta');
-  if (!val('hHorno')) return toast('Escriba el horno', 'alerta');
+  const cons = sel.map(c => document.querySelector(`.hCons[data-c="${c}"]`).value.trim().toUpperCase() || c);
+  if (cons.some((x, i) => x === sel[i]) && !confirm('Hay estibas marcadas sin código PKT de Macondo. ¿Registrar así de todas formas?')) return;
+  if (!val('hHorno')) return toast('Escriba la cámara de secado', 'alerta');
   await rpc('fn_ingreso_horno', {p_horno: val('hHorno'), p_carga_macondo: val('hCarga') || null, p_codigos: sel, p_consec_macondo: cons, p_encendido: aISO(val('hFecha'))});
-  const txt = `*Ingreso a horno – Macondo ${val('hHorno')}*${val('hCarga') ? ' · carga ' + val('hCarga') : ''}\nEncendido: ${fechaHora(aISO(val('hFecha')))}\n` + sel.map((c, i) => `${c} → ${cons[i]}`).join('\n') + `\n*${sel.length} estibas*` + firma();
-  vSecado('horno'); avisoGrupo(`${sel.length} estibas en horno`, txt);
+  const txt = `*Ingreso a secado – Macondo ${val('hHorno')}*${val('hCarga') ? ' · reporte ' + val('hCarga') : ''}\nIngreso: ${fechaHora(aISO(val('hFecha')))}\n` + sel.map((c, i) => cons[i] !== c ? `${c} → ${cons[i]}` : `${c} (sin PKT)`).join('\n') + `\n*${sel.length} estibas*` + firma();
+  vSecado('horno'); avisoGrupo(`${sel.length} estibas en ${val('hHorno')}`, txt);
 });
-ACC.apagarHorno = el => abrirModal(`<h3>Apagado de horno</h3><label>Fecha y hora de apagado (reportada)</label><input id="apFecha" type="datetime-local" value="${ahoraLocal()}">
-  <button class="boton" data-acc="guardarApagado" data-id="${el.dataset.id}" data-h="${esc(el.dataset.h)}">Registrar apagado</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+ACC.escHorno = async () => {
+  const c = (await escanear()) || prompt('Código de la estiba'); if (!c) return;
+  const box = document.querySelector(`.hSel[value="${c.toUpperCase().trim()}"]`);
+  if (!box) return toast(`${c} no está en la lista de estibas en Macondo`, 'error');
+  box.checked = true; toast(`${c.toUpperCase()} marcada`);
+};
+ACC.apagarHorno = el => abrirModal(`<h3>Fin de secado · ${esc(el.dataset.h)}</h3><label>Fecha y hora en que Macondo apagó / terminó (reportada)</label><input id="apFecha" type="datetime-local" value="${ahoraLocal()}">
+  <button class="boton" data-acc="guardarApagado" data-id="${el.dataset.id}" data-h="${esc(el.dataset.h)}">Registrar fin de secado</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
 ACC.guardarApagado = btn => conBoton(btn, async () => {
   await rpc('fn_apagar_horno', {p_carga: Number(btn.dataset.id), p_apagado: aISO(val('apFecha'))});
-  const txt = `*Horno ${btn.dataset.h} apagado – Macondo*\nApagado: ${fechaHora(aISO(val('apFecha')))}\nLas estibas quedan secas en Macondo, pendientes de despacho a CWP.` + firma();
-  vSecado('hornos'); avisoGrupo('Horno apagado', txt);
+  const txt = `*Fin de secado – Macondo ${btn.dataset.h}*\nTerminó: ${fechaHora(aISO(val('apFecha')))}\nLas estibas quedan secas en Macondo, pendientes de despacho a CWP.` + firma();
+  vSecado('hornos'); avisoGrupo('Fin de secado registrado', txt);
 });
 ACC.despachoSeco = btn => conBoton(btn, async () => {
   const sel = [...document.querySelectorAll('.sSel:checked')].map(c => c.value);
@@ -768,7 +775,7 @@ async function buscarTraza(c) {
     <ul class="lista">${paso('Recibida en CWP', `${fechaHora(x.fecha_recepcion)} · ${num(x.pies_humedos)} pies húmedos`)}
     ${paso('Liquidación', x.liquidacion ? `N.º ${x.liquidacion} · ${x.estado_liquidacion}` : '')}
     ${paso('Remisión a Macondo', x.remision_macondo ? `N.º ${x.remision_macondo} · recibida ${fechaHora(x.recibido_macondo)}` : '')}
-    ${paso('Horno', x.horno ? `${esc(x.horno)} · consecutivo Macondo ${esc(x.consecutivo_macondo || '')} · ${fechaHora(x.fecha_encendido)} → ${fechaHora(x.fecha_apagado) || 'encendido'}` : '')}
+    ${paso('Horno', x.horno ? `${esc(x.horno)} · PKT ${esc(x.consecutivo_macondo || '—')} · ${fechaHora(x.fecha_encendido)} → ${fechaHora(x.fecha_apagado) || 'encendido'}` : '')}
     ${paso('Entrada a Bodega 9', x.entrada_b9 ? `${fechaHora(x.entrada_b9)} · ${num(x.pies_secos)} pies secos · merma ${x.merma_secado_pct ?? ''}%` : (x.pies_secos ? `${num(x.pies_secos)} pies secos` : ''))}
     ${paso('Usada en OP', esc(x.ops))}</ul>
     ${mv.length ? `<h3>Movimientos en Bodega 9</h3><div class="desliza"><table class="tabla"><tr><th>Fecha</th><th>Tipo</th><th>Pies</th><th>OP</th><th>FIFO</th></tr>
