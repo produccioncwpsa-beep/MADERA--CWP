@@ -364,7 +364,7 @@ async function vDespacho(sub = 'nuevo') {
     const r = await q(sb.from('remision_macondo').select('remision_id,consecutivo,fecha_despacho,placa,conductor,firmado_por,fecha_firma,remision_macondo_detalle(estiba_id)')
       .neq('conductor', 'MIGRACION').order('remision_id', {ascending: false}).limit(40));
     $app.innerHTML = t + `<ul class="lista">${r.map(x => `<li><div class="crece"><b>Remisión ${x.consecutivo}</b> · ${fechaHora(x.fecha_despacho)}<br>
-      <span class="nota">${x.remision_macondo_detalle.length} estibas · ${esc(x.placa || '')} ${esc(x.conductor || '')}</span><br>
+      <span class="nota">${x.remision_macondo_detalle.length} estibas · llevó ${esc(x.conductor || '')}</span><br>
       ${x.fecha_firma ? `<span class="chip VERDE">Recibida: ${esc(x.firmado_por)}</span>` : '<span class="chip AMARILLO">Sin confirmar</span>'}</div>
       <button class="boton sec chico" data-acc="verRemision" data-id="${x.remision_id}">Ver</button></li>`).join('') || '<li>Sin remisiones</li>'}</ul>`;
     return;
@@ -377,7 +377,7 @@ async function vDespacho(sub = 'nuevo') {
     <ul class="lista">${d.map(x => `<li><input type="checkbox" class="dSel" value="${esc(x.codigo)}" data-pies="${x.pies_humedos}">
       <div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" × ${num(x.largo_pies, 1)}' · ${num(x.pies_humedos)} pies<br>
       <span class="nota">${esc(x.proveedor.nombre)} · hace ${dias(x.fecha_recepcion)} días</span></div></li>`).join('') || '<li>No hay estibas autorizadas pendientes</li>'}</ul>
-    <div class="fila"><div><label>Placa</label><input id="dPlaca" autocapitalize="characters"></div><div><label>Conductor</label><input id="dConductor"></div></div>
+    <p class="nota">Lleva las estibas a Macondo: <b>${esc(PERFIL.nombre)}</b></p>
     <button class="boton" data-acc="crearDespacho">Generar remisión</button></div>`;
   const resumen = () => {
     const s = [...document.querySelectorAll('.dSel:checked')];
@@ -395,7 +395,7 @@ ACC.escanearDespacho = async () => {
 ACC.crearDespacho = btn => conBoton(btn, async () => {
   const cods = [...document.querySelectorAll('.dSel:checked')].map(x => x.value);
   if (!cods.length) return toast('Seleccione al menos una estiba', 'alerta');
-  const id = await rpc('fn_despachar_macondo', {p_codigos: cods, p_placa: val('dPlaca') || null, p_conductor: val('dConductor') || null});
+  const id = await rpc('fn_despachar_macondo', {p_codigos: cods, p_placa: null, p_conductor: PERFIL.nombre});
   toast('Remisión generada'); await mostrarRemision(id); vDespacho('nuevo');
 });
 ACC.verRemision = el => mostrarRemision(Number(el.dataset.id));
@@ -414,7 +414,7 @@ async function mostrarRemision(id) {
 ACC.imprimirRemision = () => {
   const {r, est, total} = CACHE.remision;
   imprimir('Remisión ' + r.consecutivo, `<h1>COLOMBIAN WOODS PREMIUM S.A. – Remisión de madera húmeda N.º ${r.consecutivo}</h1>
-    <p>Destino: MACONDO (secado) · Fecha: ${fechaHora(r.fecha_despacho)} · Placa: ${esc(r.placa || '')} · Conductor: ${esc(r.conductor || '')}</p>
+    <p>Destino: MACONDO (secado) · Fecha: ${fechaHora(r.fecha_despacho)} · Entregó: ${esc(r.conductor || '')}</p>
     <table><tr><th>#</th><th>Código</th><th>Especie</th><th>Espesor</th><th>Largo</th><th>Tablas</th><th>Pies</th></tr>
     ${est.map((e, i) => `<tr><td>${i + 1}</td><td>${esc(e.codigo)}</td><td>${esc(e.especie.nombre)}</td><td>${num(e.espesor_pulg, 2)}"</td><td>${num(e.largo_pies, 1)}'</td><td>${num(e.num_tablas)}</td><td>${num(e.pies_humedos)}</td></tr>`).join('')}
     <tr><th colspan="6">TOTAL</th><th>${num(total)}</th></tr></table>
@@ -422,7 +422,7 @@ ACC.imprimirRemision = () => {
 };
 ACC.whatsRemision = () => {
   const {r, est, total} = CACHE.remision;
-  whatsapp(`*CWP – Remisión ${r.consecutivo} a Macondo*\n${fechaHora(r.fecha_despacho)}\nPlaca: ${r.placa || ''} · Conductor: ${r.conductor || ''}\n` +
+  whatsapp(`*CWP – Remisión ${r.consecutivo} a Macondo*\n${fechaHora(r.fecha_despacho)}\nEntregó: ${r.conductor || ''}\n` +
     est.map(e => `${e.codigo} · ${e.especie.nombre} ${e.espesor_pulg}" × ${e.largo_pies}' · ${num(e.pies_humedos)} pies`).join('\n') +
     `\n*Total: ${est.length} estibas · ${num(total)} pies*\nFavor confirmar recibido.`);
 };
