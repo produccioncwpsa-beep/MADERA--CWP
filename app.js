@@ -273,6 +273,8 @@ async function vRecepcion(sub = 'recibir') {
     <div class="fila"><select id="rProv"><option value="">— Seleccione —</option>${provs.map(p => `<option value="${p.proveedor_id}">${esc(p.nombre)}</option>`).join('')}</select>
     <button class="boton sec chico" style="flex:0 0 auto" data-acc="nuevoProveedor">+ Nuevo</button></div>
     <label>Especie</label>${opciones('rEsp', m.especies.map(e => e.nombre), 'ROBLE')}
+    <label>Código escrito con marcador en la estiba</label><input id="rCodigo" autocapitalize="characters" placeholder="">
+    <p class="nota" id="rSugerido"></p>
     <label>Espesor (pulgadas)</label>${opciones('rEspesor', ESPESORES, '', '"')}
     <label>Largo (pies)</label>${opciones('rLargo', LARGOS, '')}
     <div class="fila"><div><label>N.º de tablas</label><input id="rTablas" inputmode="numeric"></div>
@@ -298,6 +300,10 @@ async function vRecepcion(sub = 'recibir') {
       box.textContent = 'Este proveedor no tiene precio de lista para esa medida. Escriba el precio negociado.' + (pn && pies ? ' Valor estimado: ' + pesos(Math.round(pn * pies)) : '');
     }
   };
+  const sugerir = () => { const e = m.especies.find(x => x.nombre === opcionVal('rEsp'));
+    document.getElementById('rCodigo').placeholder = 'ej. ' + e.prefijo + (e.ultimo_consecutivo + 1);
+    document.getElementById('rSugerido').textContent = `Último registrado de ${e.nombre}: ${e.prefijo}${e.ultimo_consecutivo}. Escriba exactamente el código que está en la estiba y en el cuaderno.`; };
+  document.getElementById('rEsp').addEventListener('cambio', sugerir); sugerir();
   ['rProv', 'rPies', 'rPrecioNeg'].forEach(id => document.getElementById(id).addEventListener('input', recalcular));
   ['rEsp', 'rEspesor', 'rLargo'].forEach(id => document.getElementById(id).addEventListener('cambio', recalcular));
 }
@@ -318,19 +324,21 @@ ACC.registrarEstiba = btn => conBoton(btn, async () => {
   const m = await maestros();
   const prov = Number(val('rProv')), esp = opcionVal('rEsp'), espe = opcionVal('rEspesor'), lar = opcionVal('rLargo');
   const tablas = numVal('rTablas'), pies = numVal('rPies'), neg = numVal('rPrecioNeg');
+  const cod = val('rCodigo').toUpperCase().replace(/\s/g, '');
+  if (!cod) return toast('Escriba el código que está escrito en la estiba', 'alerta');
   if (!prov || !espe || !lar || !tablas || !pies) return toast('Complete proveedor, espesor, largo, tablas y pies', 'alerta');
   const lista = precioLista(m, prov, m.especieId(esp), espe, lar);
   if (!lista && !neg) return toast('Escriba el precio negociado', 'alerta');
   const codigo = await rpc('fn_registrar_estiba', {p_proveedor: prov, p_especie: esp, p_espesor: Number(espe), p_largo: Number(lar),
     p_tablas: tablas, p_pies: pies, p_usuario: PERFIL.usuario_id, p_obs: val('rObs') || null, p_origen: 'COMPRA_HUMEDA',
-    p_precio_negociado: lista ? null : neg});
+    p_precio_negociado: lista ? null : neg, p_codigo: cod});
   const et = {codigo, especie: esp, espesor: espe, largo: lar, tablas, pies, proveedor: m.proveedores.find(p => p.proveedor_id === prov)?.nombre, fecha: new Date()};
   CACHE.ultimaEtiqueta = et;
   abrirModal(`<p class="nota" style="text-align:center">Estiba registrada</p><div class="codigo">${esc(codigo)}</div>
     <p style="text-align:center">${esc(esp)} · ${espe}" · ${lar} pies · ${tablas} tablas · ${num(pies)} pies</p>
-    <div class="aviso amarillo">Pegue la etiqueta en el <b>centro del costado izquierdo</b> de la estiba.</div>
-    <button class="boton" data-acc="imprimirUltima">🖨️ Imprimir etiqueta</button>
-    <button class="boton sec" data-acc="otraEstiba">Registrar otra estiba</button>`);
+    <div class="aviso amarillo">Verifique que el código esté escrito en el <b>centro del costado izquierdo</b> de la estiba.</div>
+    <button class="boton" data-acc="otraEstiba">Registrar otra estiba</button>
+    <button class="boton sec" data-acc="imprimirUltima">🖨️ Imprimir etiqueta (opcional)</button>`);
 });
 ACC.imprimirUltima = () => imprimirEtiqueta(CACHE.ultimaEtiqueta);
 ACC.otraEstiba = () => { cerrarModal(); vRecepcion('recibir'); };
