@@ -527,10 +527,23 @@ async function vSecado(sub = 'remisiones') {
     return;
   }
   if (sub === 'hornos') {
-    const d = await q(sb.from('carga_horno').select('carga_id,horno,consecutivo_carga_macondo,fecha_encendido,carga_horno_detalle(consecutivo_macondo,estiba(codigo,pies_humedos))').is('fecha_apagado', null).order('fecha_encendido'));
-    $app.innerHTML = t + `<ul class="lista">${d.map(x => `<li><div class="crece"><b>${esc(x.horno)}</b>${x.consecutivo_carga_macondo ? ' · reporte ' + esc(x.consecutivo_carga_macondo) : ''}<br>
-      <span class="nota">Ingresó ${fechaHora(x.fecha_encendido)} · ${dias(x.fecha_encendido)} días · ${x.carga_horno_detalle.length} estibas · ${num(x.carga_horno_detalle.reduce((s, e) => s + Number(e.estiba.pies_humedos), 0))} pies</span></div>
-      <button class="boton chico" data-acc="apagarHorno" data-id="${x.carga_id}" data-h="${esc(x.horno)}">Terminó secado</button></li>`).join('') || '<li>No hay cámaras en secado</li>'}</ul>`;
+    const d = await q(sb.from('carga_horno').select('carga_id,horno,consecutivo_carga_macondo,fecha_encendido,carga_horno_detalle(consecutivo_macondo,estiba(codigo,pies_humedos,espesor_pulg,largo_pies,especie(nombre)))').is('fecha_apagado', null).order('fecha_encendido'));
+    const relacion = det => {
+      const g = {};
+      det.forEach(x => { const e = x.estiba, k = `${e.especie.nombre}|${Number(e.espesor_pulg)}|${Number(e.largo_pies)}`;
+        (g[k] = g[k] || {esp: e.especie.nombre, espesor: Number(e.espesor_pulg), largo: Number(e.largo_pies), cods: [], pies: 0});
+        g[k].cods.push(e.codigo + (x.consecutivo_macondo && x.consecutivo_macondo !== 'SIN PKT' && x.consecutivo_macondo !== e.codigo ? ` (${x.consecutivo_macondo})` : '')); g[k].pies += Number(e.pies_humedos); });
+      return Object.values(g).sort((a, b) => a.esp.localeCompare(b.esp) || a.espesor - b.espesor || a.largo - b.largo);
+    };
+    $app.innerHTML = t + (d.map(x => { const r = relacion(x.carga_horno_detalle), tp = r.reduce((s, y) => s + y.pies, 0);
+      return `<div class="tarjeta"><div style="display:flex;gap:10px;align-items:center"><div class="crece" style="flex:1"><b>${esc(x.horno)}</b>${x.consecutivo_carga_macondo ? ' · ' + esc(x.consecutivo_carga_macondo) : ''}<br>
+      <span class="nota">Ingresó ${fechaHora(x.fecha_encendido)} · <b>${dias(x.fecha_encendido)} días</b> · ${x.carga_horno_detalle.length} estibas · ${num(tp)} pies</span></div>
+      <button class="boton chico" data-acc="apagarHorno" data-id="${x.carga_id}" data-h="${esc(x.horno)}">Terminó secado</button></div>
+      <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700;color:var(--madera2)">Ver relación por espesor y largo</summary>
+      <div style="margin-top:8px">${r.map(y => `<div style="border-top:1px solid var(--linea);padding:8px 0">
+        <b>${esc(y.esp)} ${num(y.espesor, 2)}" × ${num(y.largo, 1)}'</b> · ${y.cods.length} estiba${y.cods.length > 1 ? 's' : ''} · <b>${num(y.pies)} pies</b>
+        <div class="nota" style="margin-top:2px">${esc(y.cods.join(' · '))}</div></div>`).join('')}
+      <div style="border-top:2px solid var(--madera2);padding:8px 0;font-weight:800">Total: ${x.carga_horno_detalle.length} estibas · ${num(tp)} pies</div></div></details></div>`; }).join('') || '<div class="aviso verde">No hay cámaras en secado.</div>');
     return;
   }
   const d = await q(sb.from('estiba').select('codigo,consecutivo_macondo,espesor_pulg,largo_pies,pies_humedos,especie(nombre)').eq('estado', 'SECA_MACONDO').order('codigo'));
