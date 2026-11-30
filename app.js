@@ -22,6 +22,7 @@ const val = id => { const e = document.getElementById(id); return e ? e.value.tr
 const numVal = id => { const v = val(id).replace(',', '.'); return v === '' ? null : Number(v); };
 const hoy0 = () => { const d = new Date(); d.setHours(0,0,0,0); return d.toISOString(); };
 const ESPESORES = [1, 1.5, 2, 2.5];
+const HORNOS = ['Horno 1', 'Horno 2', 'Horno 3'];
 const LARGOS = [3, 4, 5, 6, 7, 8, 9, 10];
 const CLIENTES = ['MUEBLES TAMARA', 'INDUSTRIAS METALMAD', 'ARTECOSTA', 'MUEBLES Y AMBIENTES', 'CESMAR', 'TUCURINCA', 'CASTOR'];
 const ROLES = {ADMIN:'Administración', RECEPCION:'Recepción', COMPRAS:'Compras, recepción y secado', SECADO:'Secado (Macondo)',
@@ -517,7 +518,8 @@ async function vSecado(sub = 'remisiones') {
   if (sub === 'horno') {
     const d = await q(sb.from('estiba').select('codigo,espesor_pulg,largo_pies,pies_humedos,especie(nombre)').eq('estado', 'EN_MACONDO').order('codigo'));
     $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Con el reporte de Macondo: escriba la cámara de secado y marque los códigos que ingresaron (o escanéelos). Escriba al lado de cada una su código PKT de Macondo.</p>
-      <div class="fila"><div><label>Cámara de secado</label><input id="hHorno" placeholder="ej. Cámara 3"></div><div><label>N.º de reporte Macondo (opcional)</label><input id="hCarga"></div></div>
+      <label>Horno de Macondo</label>${opciones('hHorno', HORNOS, '')}
+      <label>N.º de reporte Macondo (opcional)</label><input id="hCarga">
       <button class="boton azul" data-acc="escHorno" style="margin-bottom:10px">📷 Escanear o escribir código</button>
       <ul class="lista">${d.map(x => `<li><input type="checkbox" class="hSel" value="${esc(x.codigo)}"><div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" × ${num(x.largo_pies, 1)}' · ${num(x.pies_humedos)} pies
       <input class="hCons" data-c="${esc(x.codigo)}" placeholder="PKT de Macondo (ej. PKT1234)" autocapitalize="characters" style="margin-top:6px"></div></li>`).join('') || '<li>No hay estibas en patio de Macondo</li>'}</ul>
@@ -538,7 +540,8 @@ async function vSecado(sub = 'remisiones') {
     $app.innerHTML = t + (d.map(x => { const r = relacion(x.carga_horno_detalle), tp = r.reduce((s, y) => s + y.pies, 0);
       return `<div class="tarjeta"><div style="display:flex;gap:10px;align-items:center"><div class="crece" style="flex:1"><b>${esc(x.horno)}</b>${x.consecutivo_carga_macondo ? ' · ' + esc(x.consecutivo_carga_macondo) : ''}<br>
       <span class="nota">Ingresó ${fechaHora(x.fecha_encendido)} · <b>${dias(x.fecha_encendido)} días</b> · ${x.carga_horno_detalle.length} estibas · ${num(tp)} pies</span></div>
-      <button class="boton chico" data-acc="apagarHorno" data-id="${x.carga_id}" data-h="${esc(x.horno)}">Terminó secado</button></div>
+      <div style="display:flex;flex-direction:column;gap:6px"><button class="boton chico" data-acc="apagarHorno" data-id="${x.carga_id}" data-h="${esc(x.horno)}">Terminó secado</button>
+      <button class="boton sec chico" data-acc="cambiarHorno" data-id="${x.carga_id}">${HORNOS.includes(x.horno) ? 'Cambiar horno' : 'Asignar horno'}</button></div></div>
       <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700;color:var(--madera2)">Ver relación por espesor y largo</summary>
       <div style="margin-top:8px">${r.map(y => `<div style="border-top:1px solid var(--linea);padding:8px 0">
         <b>${esc(y.esp)} ${num(y.espesor, 2)}" × ${num(y.largo, 1)}'</b> · ${y.cods.length} estiba${y.cods.length > 1 ? 's' : ''} · <b>${num(y.pies)} pies</b>
@@ -577,10 +580,11 @@ ACC.ingresoHorno = btn => conBoton(btn, async () => {
   if (!sel.length) return toast('Marque las estibas', 'alerta');
   const cons = sel.map(c => document.querySelector(`.hCons[data-c="${c}"]`).value.trim().toUpperCase() || c);
   if (cons.some((x, i) => x === sel[i]) && !confirm('Hay estibas marcadas sin código PKT de Macondo. ¿Registrar así de todas formas?')) return;
-  if (!val('hHorno')) return toast('Escriba la cámara de secado', 'alerta');
-  await rpc('fn_ingreso_horno', {p_horno: val('hHorno'), p_carga_macondo: val('hCarga') || null, p_codigos: sel, p_consec_macondo: cons, p_encendido: aISO(val('hFecha'))});
-  const txt = `*Ingreso a secado – Macondo ${val('hHorno')}*${val('hCarga') ? ' · reporte ' + val('hCarga') : ''}\nIngreso: ${fechaHora(aISO(val('hFecha')))}\n` + sel.map((c, i) => cons[i] !== c ? `${c} → ${cons[i]}` : `${c} (sin PKT)`).join('\n') + `\n*${sel.length} estibas*` + firma();
-  vSecado('horno'); avisoGrupo(`${sel.length} estibas en ${val('hHorno')}`, txt);
+  const horno = opcionVal('hHorno');
+  if (!horno) return toast('Escoja el horno de Macondo', 'alerta');
+  await rpc('fn_ingreso_horno', {p_horno: horno, p_carga_macondo: val('hCarga') || null, p_codigos: sel, p_consec_macondo: cons, p_encendido: aISO(val('hFecha'))});
+  const txt = `*Ingreso a secado – Macondo ${horno}*${val('hCarga') ? ' · reporte ' + val('hCarga') : ''}\nIngreso: ${fechaHora(aISO(val('hFecha')))}\n` + sel.map((c, i) => cons[i] !== c ? `${c} → ${cons[i]}` : `${c} (sin PKT)`).join('\n') + `\n*${sel.length} estibas*` + firma();
+  vSecado('horno'); avisoGrupo(`${sel.length} estibas en ${horno}`, txt);
 });
 ACC.escHorno = async () => {
   const c = (await escanear()) || prompt('Código de la estiba'); if (!c) return;
@@ -588,6 +592,13 @@ ACC.escHorno = async () => {
   if (!box) return toast(`${c} no está en la lista de estibas en Macondo`, 'error');
   box.checked = true; toast(`${c.toUpperCase()} marcada`);
 };
+ACC.cambiarHorno = el => abrirModal(`<h3>¿En qué horno está esta carga?</h3>${opciones('chHorno', HORNOS, '')}
+  <button class="boton" data-acc="guardarHorno" data-id="${el.dataset.id}">Guardar</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+ACC.guardarHorno = btn => conBoton(btn, async () => {
+  if (!opcionVal('chHorno')) return toast('Escoja el horno', 'alerta');
+  await rpc('fn_cambiar_camara', {p_carga: Number(btn.dataset.id), p_horno: opcionVal('chHorno')});
+  cerrarModal(); toast('Horno asignado'); vSecado('hornos');
+});
 ACC.apagarHorno = el => abrirModal(`<h3>Fin de secado · ${esc(el.dataset.h)}</h3><label>Fecha y hora en que Macondo apagó / terminó (reportada)</label><input id="apFecha" type="datetime-local" value="${ahoraLocal()}">
   <button class="boton" data-acc="guardarApagado" data-id="${el.dataset.id}" data-h="${esc(el.dataset.h)}">Registrar fin de secado</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
 ACC.guardarApagado = btn => conBoton(btn, async () => {
@@ -826,8 +837,24 @@ async function buscarTraza(c) {
 /* =====================================================================
    PANEL DE GERENCIA
    ===================================================================== */
+function macondoDetalle(cargas, enMac) {
+  const caja = (titulo, lista, campo = 'pies_humedos') => {
+    const pies = lista.reduce((s, e) => s + Number(e[campo] || e.pies_humedos || 0), 0);
+    const porEsp = {}; lista.forEach(e => porEsp[e.especie.nombre] = (porEsp[e.especie.nombre] || 0) + Number(e[campo] || e.pies_humedos || 0));
+    return `<div class="cifra"><b>${num(pies)}</b><span>${esc(titulo)} · ${lista.length} estibas</span>
+      <div class="nota" style="font-size:12px;margin-top:4px">${Object.entries(porEsp).map(([k, v]) => `${k.toLowerCase()} ${num(v)}`).join(' · ')}</div></div>`;
+  };
+  const porHorno = {};
+  cargas.forEach(c => c.carga_horno_detalle.forEach(d => { if (d.estiba.estado === 'EN_HORNO') (porHorno[c.horno] = porHorno[c.horno] || []).push(d.estiba); }));
+  const nombres = [...HORNOS, ...Object.keys(porHorno).filter(h => !HORNOS.includes(h)).sort()];
+  return nombres.map(h => caja(h === 'Cámara por confirmar' ? 'Horno por confirmar' : h, porHorno[h] || [])).join('') +
+    caja('Húmedo sin ingresar a horno', enMac.filter(e => ['EN_TRANSITO', 'EN_MACONDO'].includes(e.estado))) +
+    caja('Seco en Macondo por despachar', enMac.filter(e => e.estado === 'SECA_MACONDO'), 'pies_secos');
+}
 async function vPanel() {
-  const [hum, sec, mac, inv, pend, merma, fifo, neg] = await Promise.all([
+  const [cargas, enMac, hum, sec, mac, inv, pend, merma, fifo, neg] = await Promise.all([
+    q(sb.from('carga_horno').select('horno,carga_horno_detalle(estiba(pies_humedos,estado,especie(nombre)))').is('fecha_apagado', null)),
+    todo('estiba', 'estado,pies_humedos,pies_secos,especie(nombre)', x => x.in('estado', ['EN_TRANSITO', 'EN_MACONDO', 'SECA_MACONDO'])),
     todo('v_semaforo_humedas'), todo('v_semaforo_secas'), todo('v_semaforo_macondo'), todo('v_inventario'),
     q(sb.from('v_pendientes_macondo').select('*')), q(sb.from('v_alerta_merma').select('*').limit(20)),
     q(sb.from('v_cumplimiento_fifo').select('*').limit(6)), q(sb.from('v_compras_negociadas').select('*').limit(20))]);
@@ -840,6 +867,7 @@ async function vPanel() {
     <div class="tarjeta semaforo" data-acc="verSem" data-s="hum"><b>Húmedas sin enviar a Macondo</b><div class="cuentas">${cuenta(hum)}</div></div>
     <div class="tarjeta semaforo" data-acc="verSem" data-s="sec"><b>Secas sin movimiento en B9</b><div class="cuentas">${cuenta(sec)}</div></div>
     <div class="tarjeta semaforo" data-acc="verSem" data-s="mac"><b>Estibas en Macondo</b><div class="cuentas">${cuenta(mac)}</div></div></div>
+    <h3>Macondo en detalle</h3><div class="cifras">${macondoDetalle(cargas, enMac)}</div>
     <h3>Inventario en pies</h3>${Object.entries(tot).map(([e, v]) => `<div class="tarjeta"><b>${esc(e)}</b><div class="cifras" style="margin-top:8px">
       <div class="cifra"><b>${num(v.humedo)}</b><span>Húmedo en patio</span></div><div class="cifra"><b>${num(v.macondo)}</b><span>En Macondo</span></div>
       <div class="cifra"><b>${num(v.seco)}</b><span>Seco en Bodega 9</span></div><div class="cifra"><b>${num(v.humedo + v.macondo + v.seco)}</b><span>Total</span></div></div></div>`).join('')}
