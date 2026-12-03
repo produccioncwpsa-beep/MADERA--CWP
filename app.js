@@ -30,7 +30,7 @@ const HORNOS = ['Horno 1', 'Horno 2', 'Horno 3'];
 const LARGOS = [3, 4, 5, 6, 7, 8, 9, 10];
 const CLIENTES = ['MUEBLES TAMARA', 'INDUSTRIAS METALMAD', 'ARTECOSTA', 'MUEBLES Y AMBIENTES', 'CESMAR', 'TUCURINCA', 'CASTOR'];
 const ROLES = {ADMIN:'Administración', RECEPCION:'Recepción', COMPRAS:'Compras, recepción y secado', SECADO:'Secado (Macondo)',
-               ALMACEN_B9:'Yalero (Bodega 9)', PRODUCCION:'Producción', MONTACARGAS:'Montacargas'};
+               ALMACEN_B9:'Yalero (Bodega 9)', PRODUCCION:'Producción', MONTACARGAS:'Montacargas', CONSULTA:'Consulta (solo panel)'};
 const ESTADOS = {HUMEDA:'Húmeda – por liquidar', AUTORIZADA:'Húmeda – lista para Macondo', EN_TRANSITO:'En camino a Macondo',
   EN_MACONDO:'En Macondo', EN_HORNO:'En horno', SECA_MACONDO:'Seca en Macondo', EN_B9:'En bodega 9', AGOTADA:'Agotada'};
 
@@ -241,7 +241,7 @@ ACC.recargar = () => iniciar();
    ===================================================================== */
 const TODOS = Object.keys(ROLES);
 const MODULOS = [
-  {id: 'panel', nombre: 'Panel y semáforos', icono: '📊', roles: ['ADMIN'], f: vPanel},
+  {id: 'panel', nombre: 'Panel y semáforos', icono: '📊', roles: ['ADMIN', 'CONSULTA'], f: vPanel},
   {id: 'recepcion', nombre: 'Recibir madera', icono: '🪵', roles: ['RECEPCION', 'COMPRAS'], f: vRecepcion},
   {id: 'despacho', nombre: 'Despachar a Macondo', icono: '🚚', roles: ['ALMACEN_B9', 'SECADO'], f: vDespacho},
   {id: 'compras', nombre: 'Liquidaciones', icono: '💵', roles: ['COMPRAS'], f: vCompras},
