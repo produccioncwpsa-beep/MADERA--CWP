@@ -588,17 +588,16 @@ async function vSecado(sub = 'remisiones') {
     return;
   }
   const d = await q(sb.from('estiba').select('codigo,consecutivo_macondo,espesor_pulg,largo_pies,pies_humedos,especie(nombre)').eq('estado', 'SECA_MACONDO').order('codigo'));
-  const mmax = Number(m.par.merma_max_pct || 8);
-  $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Según el documento de Macondo, marque las estibas que despachó. Los pies secos vienen iguales a los húmedos; cámbielos solo si Macondo reporta otra medida.</p>
-    <ul class="lista">${d.map(x => `<li><input type="checkbox" class="sSel" value="${esc(x.codigo)}"><div class="crece"><b>${esc(x.codigo)}</b> · PKT ${esc(x.consecutivo_macondo || '—')} · ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" · húmeda ${num(x.pies_humedos)} pies
-    <div class="fila" style="margin-top:6px"><input class="sPies" data-c="${esc(x.codigo)}" data-h="${x.pies_humedos}" value="${Number(x.pies_humedos)}" placeholder="Pies secos" inputmode="decimal"><input class="sHum" data-c="${esc(x.codigo)}" placeholder="% humedad" inputmode="decimal"></div>
-    <span class="nota sMerma" data-c="${esc(x.codigo)}"></span></div></li>`).join('') || '<li>No hay estibas secas en Macondo</li>'}</ul>
+  $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Según el documento de Macondo, toque las estibas que despachó secas.</p>
+    <div class="barra-fija"><p id="sResumen" class="aviso verde">0 estibas seleccionadas</p></div>
+    <div class="grilla">${d.map(x => `<label class="ficha"><input type="checkbox" class="sSel" value="${esc(x.codigo)}" data-pies="${x.pies_humedos}">
+      <b>${esc(x.codigo)}</b> · ${num(x.pies_humedos)} p<br>${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" × ${num(x.largo_pies, 1)}'<br>
+      <span class="nota">PKT ${esc(x.consecutivo_macondo || '—')}</span></label>`).join('') || '<p>No hay estibas secas en Macondo</p>'}</div>
     <label>N.º de documento de Macondo</label><input id="sDoc">${campoFecha('sFecha', 'Fecha del despacho de Macondo')}<label>Foto del documento (opcional)</label><input id="sFoto" type="file" accept="image/*" capture="environment">
     <button class="boton" data-acc="despachoSeco">Registrar despacho seco</button></div>`;
-  document.querySelectorAll('.sPies').forEach(i => i.addEventListener('input', () => {
-    const c = i.dataset.c, h = Number(i.dataset.h), p = Number(i.value.replace(',', '.'));
-    const mm = document.querySelector(`.sMerma[data-c="${c}"]`);
-    if (p) { const mer = 100 * (1 - p / h); mm.innerHTML = `Merma: <b style="color:${mer > mmax ? 'var(--rojo)' : 'var(--verde)'}">${mer.toFixed(1)}%</b>${mer > mmax ? ' (supera el ' + mmax + '%)' : ''}`; } else mm.textContent = '';
+  document.querySelectorAll('.sSel').forEach(c => c.addEventListener('change', () => {
+    const sel = [...document.querySelectorAll('.sSel:checked')];
+    document.getElementById('sResumen').textContent = `${sel.length} estibas seleccionadas · ${num(sel.reduce((a, x) => a + Number(x.dataset.pies), 0))} pies`;
   }));
 }
 ACC.confirmarRem = el => abrirModal(`<h3>Confirmar recibido · Remisión ${el.dataset.c}</h3>
@@ -647,9 +646,8 @@ ACC.despachoSeco = btn => conBoton(btn, async () => {
   const sel = [...document.querySelectorAll('.sSel:checked')].map(c => c.value);
   if (!sel.length) return toast('Marque las estibas', 'alerta');
   if (!val('sDoc')) return toast('Escriba el número de documento de Macondo', 'alerta');
-  const pies = sel.map(c => Number(document.querySelector(`.sPies[data-c="${c}"]`).value.replace(',', '.')));
-  if (pies.some(p => !p)) return toast('Escriba los pies secos de cada estiba marcada', 'alerta');
-  const hum = sel.map(c => { const v = document.querySelector(`.sHum[data-c="${c}"]`).value.replace(',', '.'); return v ? Number(v) : null; });
+  const pies = sel.map(c => Number(document.querySelector(`.sSel[value="${c}"]`).dataset.pies));
+  const hum = sel.map(() => null);
   const rec = await rpc('fn_despacho_seco', {p_documento: val('sDoc'), p_codigos: sel, p_pies_secos: pies, p_humedad: hum, p_fecha: fechaVal('sFecha')});
   const foto = await subirFoto('sFoto', 'despachos_secos');
   if (foto) await rpc('fn_soporte_despacho_seco', {p_rec: rec, p_foto: foto});
@@ -681,9 +679,8 @@ async function vB9(sub = 'recibir') {
   }
   const r = await q(sb.from('recepcion_seca').select('recepcion_id,documento_macondo,fecha_despacho,recepcion_seca_detalle(pies_secos,humedad_pct,estiba(codigo,pies_humedos,espesor_pulg,largo_pies,especie(nombre)))').is('fecha_recibido', null).order('recepcion_id'));
   $app.innerHTML = t + `${r.map(x => `<div class="tarjeta"><b>Documento Macondo ${esc(x.documento_macondo)}</b> · ${fechaHora(x.fecha_despacho)}
-    <div class="desliza" style="margin-top:8px"><table class="tabla"><tr><th>Código</th><th>Especie</th><th>Esp.</th><th>Húmeda</th><th>Seca</th><th>Merma</th><th>Hum.</th></tr>
-    ${x.recepcion_seca_detalle.map(d => `<tr><td>${esc(d.estiba.codigo)}</td><td>${esc(d.estiba.especie.nombre)}</td><td>${num(d.estiba.espesor_pulg, 2)}"</td><td>${num(d.estiba.pies_humedos)}</td><td>${num(d.pies_secos)}</td>
-    <td>${(100 * (1 - d.pies_secos / d.estiba.pies_humedos)).toFixed(1)}%</td><td>${d.humedad_pct ?? ''}${d.humedad_pct != null ? '%' : ''}</td></tr>`).join('')}</table></div>
+    <div class="desliza" style="margin-top:8px"><table class="tabla"><tr><th>Código</th><th>Especie</th><th>Esp.</th><th>Largo</th><th>Pies</th></tr>
+    ${x.recepcion_seca_detalle.map(d => `<tr><td>${esc(d.estiba.codigo)}</td><td>${esc(d.estiba.especie.nombre)}</td><td>${num(d.estiba.espesor_pulg, 2)}"</td><td>${num(d.estiba.largo_pies, 1)}'</td><td>${num(d.pies_secos)}</td></tr>`).join('')}</table></div>
     <button class="boton verde" data-acc="recibirB9" data-id="${x.recepcion_id}" data-doc="${esc(x.documento_macondo)}">Recibido a satisfacción</button>
     <button class="boton sec" data-acc="novedadB9" data-id="${x.recepcion_id}" data-doc="${esc(x.documento_macondo)}">Recibir con novedad</button></div>`).join('') || '<div class="aviso verde">No hay despachos secos pendientes por recibir.</div>'}`;
 }
@@ -918,7 +915,7 @@ async function buscarTraza(c) {
     ${paso('Liquidación', x.liquidacion ? `N.º ${x.liquidacion} · ${x.estado_liquidacion}` : '')}
     ${paso('Remisión a Macondo', x.remision_macondo ? `N.º ${x.remision_macondo} · recibida ${fechaHora(x.recibido_macondo)}` : '')}
     ${paso('Horno', x.horno ? `${esc(x.horno)} · PKT ${esc(x.consecutivo_macondo || '—')} · ${fechaHora(x.fecha_encendido)} → ${fechaHora(x.fecha_apagado) || 'encendido'}` : '')}
-    ${paso('Entrada a Bodega 9', x.entrada_b9 ? `${fechaHora(x.entrada_b9)} · ${num(x.pies_secos)} pies secos · merma ${x.merma_secado_pct ?? ''}%` : (x.pies_secos ? `${num(x.pies_secos)} pies secos` : ''))}
+    ${paso('Entrada a Bodega 9', x.entrada_b9 ? `${fechaHora(x.entrada_b9)} · ${num(x.pies_secos)} pies` : (x.pies_secos ? `${num(x.pies_secos)} pies secos` : ''))}
     ${paso('Usada en OP', esc(x.ops))}</ul>
     ${mv.length ? `<h3>Movimientos en Bodega 9</h3><div class="desliza"><table class="tabla"><tr><th>Fecha</th><th>Tipo</th><th>Pies</th><th>OP</th><th>FIFO</th></tr>
     ${mv.map(m => `<tr><td>${fechaHora(m.fecha)}</td><td>${m.tipo}</td><td>${num(m.pies)}</td><td>${esc(m.op || '')}</td><td>${m.cumple_fifo == null ? '' : m.cumple_fifo ? '✔' : '✘'}</td></tr>`).join('')}</table></div>` : ''}`;
@@ -942,11 +939,11 @@ function macondoDetalle(cargas, enMac) {
     caja('Seco en Macondo por despachar', enMac.filter(e => e.estado === 'SECA_MACONDO'), 'pies_secos');
 }
 async function vPanel() {
-  const [cargas, enMac, hum, sec, mac, inv, pend, merma, fifo, neg] = await Promise.all([
+  const [cargas, enMac, hum, sec, mac, inv, pend, fifo, neg] = await Promise.all([
     q(sb.from('carga_horno').select('horno,carga_horno_detalle(estiba(pies_humedos,estado,especie(nombre)))').is('fecha_apagado', null)),
     todo('estiba', 'estado,pies_humedos,pies_secos,especie(nombre)', x => x.in('estado', ['EN_TRANSITO', 'EN_MACONDO', 'SECA_MACONDO'])),
     todo('v_semaforo_humedas'), todo('v_semaforo_secas'), todo('v_semaforo_macondo'), todo('v_inventario'),
-    q(sb.from('v_pendientes_macondo').select('*')), q(sb.from('v_alerta_merma').select('*').limit(20)),
+    q(sb.from('v_pendientes_macondo').select('*')),
     q(sb.from('v_cumplimiento_fifo').select('*').limit(6)), q(sb.from('v_compras_negociadas').select('*').limit(20))]);
   CACHE.sem = {hum, sec, mac};
   const cuenta = l => ['VERDE', 'AMARILLO', 'ROJO'].map(c => `<div style="background:var(--${c.toLowerCase()})">${l.filter(x => x.semaforo === c).length}<small>${c.toLowerCase()}</small></div>`).join('');
@@ -963,7 +960,6 @@ async function vPanel() {
       <div class="cifra"><b>${num(v.seco)}</b><span>Seco en Bodega 9</span></div><div class="cifra"><b>${num(v.humedo + v.macondo + v.seco)}</b><span>Total</span></div></div>
       <div style="margin-top:12px">${opciones('mz_' + e, ['Todo', 'Húmedo', 'Macondo', 'Seco B9'], 'Todo')}</div><div id="tz_${e}" style="margin-top:10px"></div></div>`).join('')}
     <h3>Pendientes con Macondo</h3><ul class="lista">${pend.map(p => `<li><div class="crece"><b>${esc(p.pendiente)}</b> · ${esc(p.documento)}<br><span class="nota">desde ${fechaHora(p.desde)} (${dias(p.desde)} días) · ${p.estibas} estibas</span></div></li>`).join('') || '<li>Sin pendientes</li>'}</ul>
-    <h3>Merma de secado fuera de tolerancia</h3><ul class="lista">${merma.map(x => `<li><div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.proveedor)} · <b style="color:var(--rojo)">${x.merma_secado_pct}%</b><br><span class="nota">${num(x.pies_humedos)} → ${num(x.pies_secos)} pies</span></div></li>`).join('') || '<li>Sin alertas</li>'}</ul>
     <h3>Cumplimiento FIFO del montacargas</h3><ul class="lista">${fifo.map(x => `<li><div class="crece">Semana ${fecha(x.semana)} · ${x.fifo_ok} de ${x.entregas} entregas</div><b>${x.pct_fifo}%</b></li>`).join('') || '<li>Sin entregas aún</li>'}</ul>
     <h3>Compras con precio negociado</h3><ul class="lista">${neg.map(x => `<li><div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.proveedor)} · ${fecha(x.fecha)}<br><span class="nota">${pesos(x.precio_negociado)} vs lista ${x.mejor_precio_lista ? pesos(x.mejor_precio_lista) : '—'} · ${num(x.pies_humedos)} pies</span></div></li>`).join('') || '<li>Ninguna</li>'}</ul>
     <button class="boton azul" data-acc="exportar">⬇️ Exportar todo a Excel</button>`;
