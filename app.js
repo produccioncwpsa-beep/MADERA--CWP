@@ -417,13 +417,13 @@ async function vDespacho(sub = 'nuevo') {
     return;
   }
   const d = await q(sb.from('estiba').select('codigo,espesor_pulg,largo_pies,pies_humedos,fecha_recepcion,proveedor(nombre),especie(nombre)')
-    .eq('estado', 'AUTORIZADA').order('fecha_recepcion'));
-  $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Toque las estibas que lleva a Macondo (las más viejas primero).</p>
+    .in('estado', ['HUMEDA', 'AUTORIZADA']).order('fecha_recepcion').order('codigo'));
+  $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Estibas húmedas en patio. Toque las que lleva a Macondo (las más viejas primero).</p>
     <div class="barra-fija"><p id="dResumen" class="aviso verde">0 estibas seleccionadas</p>
     <button class="boton sec chico" data-acc="todasDespacho">Seleccionar todas</button> <button class="boton sec chico" data-acc="escanearDespacho">📷 Escanear</button></div>
     <div class="grilla">${d.map(x => `<label class="ficha"><input type="checkbox" class="dSel" value="${esc(x.codigo)}" data-pies="${x.pies_humedos}">
       <b>${esc(x.codigo)}</b> · ${num(x.pies_humedos)} p<br>${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" × ${num(x.largo_pies, 1)}'<br>
-      <span class="nota">${esc(x.proveedor.nombre)} · ${dias(x.fecha_recepcion)} d</span></label>`).join('') || '<p>No hay estibas autorizadas pendientes</p>'}</div>
+      <span class="nota">${esc(x.proveedor.nombre)} · ${dias(x.fecha_recepcion)} d</span></label>`).join('') || '<p>No hay estibas húmedas en patio</p>'}</div>
     <p class="nota">Lleva las estibas a Macondo: <b>${esc(PERFIL.nombre)}</b></p>
     ${campoFecha('dFecha', 'Fecha del despacho')}
     <button class="boton" data-acc="crearDespacho">Generar remisión</button></div>`;
@@ -441,7 +441,7 @@ ACC.todasDespacho = () => {
 ACC.escanearDespacho = async () => {
   const c = await escanear(); if (!c) return;
   const box = [...document.querySelectorAll('.dSel')].find(x => x.value === c);
-  if (!box) return toast(`La estiba ${c} no está en la lista de autorizadas`, 'error');
+  if (!box) return toast(`La estiba ${c} no está en la lista de húmedas en patio`, 'error');
   box.checked = true; CACHE.resumenDespacho(); toast(`${c} agregada`);
 };
 ACC.crearDespacho = btn => conBoton(btn, async () => {
@@ -493,7 +493,7 @@ async function vCompras(sub = 'pendientes', extra) {
       <span class="chip ${col[x.estado]}">${x.estado}</span></div><button class="boton sec chico" data-acc="verLiq" data-c="${x.consecutivo}">Ver</button></li>`).join('') || '<li>Sin liquidaciones</li>'}</ul>`;
     return;
   }
-  const d = await q(sb.from('estiba').select('codigo,pies_humedos,valor_compra,precio_fuente,proveedor_id,proveedor(nombre)').eq('estado', 'HUMEDA').is('liquidacion_id', null));
+  const d = await q(sb.from('estiba').select('codigo,pies_humedos,valor_compra,precio_fuente,proveedor_id,proveedor(nombre)').in('origen', ['COMPRA_HUMEDA', 'COMPRA_SECA']).neq('estado', 'AGOTADA').is('liquidacion_id', null));
   const g = {};
   d.forEach(x => { const k = x.proveedor_id; g[k] = g[k] || {nombre: x.proveedor.nombre, n: 0, pies: 0, valor: 0, neg: 0}; g[k].n++; g[k].pies += Number(x.pies_humedos); g[k].valor += Number(x.valor_compra); if (x.precio_fuente === 'NEGOCIADO') g[k].neg++; });
   $app.innerHTML = t + `<ul class="lista">${Object.entries(g).map(([id, x]) => `<li><div class="crece"><b>${esc(x.nombre)}</b><br>
