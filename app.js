@@ -20,6 +20,10 @@ const ahoraLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 
 const aISO = v => v ? new Date(v).toISOString() : new Date().toISOString();
 const val = id => { const e = document.getElementById(id); return e ? e.value.trim() : ''; };
 const numVal = id => { const v = val(id).replace(',', '.'); return v === '' ? null : Number(v); };
+const hoyISO = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const campoFecha = (id, etiqueta = 'Fecha') => `<label>${etiqueta}</label><input id="${id}" type="date" value="${hoyISO()}" max="${hoyISO()}">`;
+/* fecha elegida: si es hoy se usa la hora actual; si es otro día, mediodía de ese día */
+const fechaVal = id => { const v = val(id); if (!v || v === hoyISO()) return null; return new Date(v + 'T12:00:00').toISOString(); };
 const hoy0 = () => { const d = new Date(); d.setHours(0,0,0,0); return d.toISOString(); };
 const ESPESORES = [1, 1.5, 2, 2.5];
 const HORNOS = ['Horno 1', 'Horno 2', 'Horno 3'];
@@ -274,9 +278,8 @@ async function rutear() {
    RECEPCIÓN
    ===================================================================== */
 async function vRecepcion(sub = 'recibir') {
-  const t = pestanas([['recibir', 'Recibir estiba'], ['hoy', 'Recibidas hoy'], ['sobrante', 'Sobrante de producción']], sub, 'recepcion');
+  const t = pestanas([['recibir', 'Recibir estiba'], ['hoy', 'Recibidas hoy']], sub, 'recepcion');
   if (sub === 'hoy') return vRecibidasHoy(t);
-  if (sub === 'sobrante') return vSobrante(t);
   const m = await maestros(true);
   const provs = m.proveedores.filter(p => p.activo && p.nombre !== 'DEVOLUCIONES PRODUCCION');
   $app.innerHTML = t + `<div class="tarjeta">
@@ -293,6 +296,7 @@ async function vRecepcion(sub = 'recibir') {
     <div id="rPrecio" class="aviso amarillo">Seleccione proveedor, espesor y largo para ver el precio.</div>
     <div id="rNegociado" class="oculto"><label>Precio negociado por pie (compra puntual)</label><input id="rPrecioNeg" inputmode="numeric"></div>
     <label>Observaciones</label><input id="rObs">
+    ${campoFecha('rFecha', 'Fecha de la compra')}
     <button class="boton" data-acc="registrarEstiba">Registrar y generar código</button></div>`;
   const recalcular = () => {
     const prov = Number(val('rProv')), esp = m.especieId(opcionVal('rEsp')), espe = opcionVal('rEspesor'), lar = opcionVal('rLargo');
@@ -342,7 +346,7 @@ ACC.registrarEstiba = btn => conBoton(btn, async () => {
   if (!lista && !neg) return toast('Escriba el precio negociado', 'alerta');
   const codigo = await rpc('fn_registrar_estiba', {p_proveedor: prov, p_especie: esp, p_espesor: Number(espe), p_largo: Number(lar),
     p_tablas: tablas, p_pies: pies, p_usuario: PERFIL.usuario_id, p_obs: val('rObs') || null, p_origen: 'COMPRA_HUMEDA',
-    p_precio_negociado: lista ? null : neg, p_codigo: cod});
+    p_precio_negociado: lista ? null : neg, p_codigo: cod, p_fecha: fechaVal('rFecha')});
   const et = {codigo, especie: esp, espesor: espe, largo: lar, tablas, pies, proveedor: m.proveedores.find(p => p.proveedor_id === prov)?.nombre, fecha: new Date()};
   CACHE.ultimaEtiqueta = et;
   abrirModal(`<p class="nota" style="text-align:center">Estiba registrada</p><div class="codigo">${esc(codigo)}</div>
@@ -364,7 +368,7 @@ async function vSobrante(t) {
     <label>Largo (pies)</label>${opciones('sbLargo', LARGOS, '')}
     <div class="fila"><div><label>N.º de tablas</label><input id="sbTablas" inputmode="numeric"></div><div><label>Pies medidos</label><input id="sbPies" inputmode="decimal"></div></div>
     <label>Código de la estiba de donde salió (opcional)</label><input id="sbOrigen" autocapitalize="characters">
-    <label>Observaciones</label><input id="sbObs">
+    <label>Observaciones</label><input id="sbObs">${campoFecha('sbFecha', 'Fecha del inventario / medición')}
     <button class="boton" data-acc="guardarSobrante">Registrar sobrante en Bodega 9</button></div>`;
   const sug = () => { const e = m.especies.find(x => x.nombre === opcionVal('sbEsp'));
     document.getElementById('sbCod').placeholder = 'ej. ' + e.prefijo + (e.ultimo_consecutivo + 1);
@@ -376,10 +380,10 @@ ACC.guardarSobrante = btn => conBoton(btn, async () => {
   if (!cod) return toast('Escriba el código nuevo que se marcó en la estiba', 'alerta');
   if (!espe || !lar || !numVal('sbTablas') || !numVal('sbPies')) return toast('Complete espesor, largo, tablas y pies', 'alerta');
   const c = await rpc('fn_registrar_sobrante', {p_especie: esp, p_codigo: cod, p_espesor: Number(espe), p_largo: Number(lar), p_tablas: numVal('sbTablas'),
-    p_pies: numVal('sbPies'), p_usuario: PERFIL.usuario_id, p_estiba_origen: val('sbOrigen') || null, p_obs: val('sbObs') || null});
+    p_pies: numVal('sbPies'), p_usuario: PERFIL.usuario_id, p_estiba_origen: val('sbOrigen') || null, p_obs: val('sbObs') || null, p_fecha: fechaVal('sbFecha')});
   const txt = `*Sobrante de producción ingresado a Bodega 9*\n${c} · ${esp} ${espe}" × ${lar}' · ${num(numVal('sbTablas'))} tablas · ${num(numVal('sbPies'))} pies` +
     (val('sbOrigen') ? `\nViene de ${val('sbOrigen').toUpperCase()}` : '') + '\nSin liquidación (devolución).' + firma();
-  location.hash.includes('b9') ? vB9('sobrante') : vRecepcion('sobrante');
+  vB9('sobrante');
   avisoGrupo(`${c} registrado en Bodega 9`, txt);
 });
 async function vRecibidasHoy(t) {
@@ -414,13 +418,14 @@ async function vDespacho(sub = 'nuevo') {
   }
   const d = await q(sb.from('estiba').select('codigo,espesor_pulg,largo_pies,pies_humedos,fecha_recepcion,proveedor(nombre),especie(nombre)')
     .eq('estado', 'AUTORIZADA').order('fecha_recepcion'));
-  $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Estibas húmedas autorizadas, listas para enviar (las más viejas primero).</p>
-    <button class="boton azul" data-acc="escanearDespacho">📷 Escanear estiba</button>
-    <p id="dResumen" class="aviso verde">0 estibas seleccionadas</p>
-    <ul class="lista">${d.map(x => `<li><input type="checkbox" class="dSel" value="${esc(x.codigo)}" data-pies="${x.pies_humedos}">
-      <div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" × ${num(x.largo_pies, 1)}' · ${num(x.pies_humedos)} pies<br>
-      <span class="nota">${esc(x.proveedor.nombre)} · hace ${dias(x.fecha_recepcion)} días</span></div></li>`).join('') || '<li>No hay estibas autorizadas pendientes</li>'}</ul>
+  $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Toque las estibas que lleva a Macondo (las más viejas primero).</p>
+    <div class="barra-fija"><p id="dResumen" class="aviso verde">0 estibas seleccionadas</p>
+    <button class="boton sec chico" data-acc="todasDespacho">Seleccionar todas</button> <button class="boton sec chico" data-acc="escanearDespacho">📷 Escanear</button></div>
+    <div class="grilla">${d.map(x => `<label class="ficha"><input type="checkbox" class="dSel" value="${esc(x.codigo)}" data-pies="${x.pies_humedos}">
+      <b>${esc(x.codigo)}</b> · ${num(x.pies_humedos)} p<br>${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" × ${num(x.largo_pies, 1)}'<br>
+      <span class="nota">${esc(x.proveedor.nombre)} · ${dias(x.fecha_recepcion)} d</span></label>`).join('') || '<p>No hay estibas autorizadas pendientes</p>'}</div>
     <p class="nota">Lleva las estibas a Macondo: <b>${esc(PERFIL.nombre)}</b></p>
+    ${campoFecha('dFecha', 'Fecha del despacho')}
     <button class="boton" data-acc="crearDespacho">Generar remisión</button></div>`;
   const resumen = () => {
     const s = [...document.querySelectorAll('.dSel:checked')];
@@ -429,6 +434,10 @@ async function vDespacho(sub = 'nuevo') {
   document.querySelectorAll('.dSel').forEach(c => c.addEventListener('change', resumen));
   CACHE.resumenDespacho = resumen;
 }
+ACC.todasDespacho = () => {
+  const c = [...document.querySelectorAll('.dSel')], todas = c.every(x => x.checked);
+  c.forEach(x => x.checked = !todas); CACHE.resumenDespacho();
+};
 ACC.escanearDespacho = async () => {
   const c = await escanear(); if (!c) return;
   const box = [...document.querySelectorAll('.dSel')].find(x => x.value === c);
@@ -438,7 +447,7 @@ ACC.escanearDespacho = async () => {
 ACC.crearDespacho = btn => conBoton(btn, async () => {
   const cods = [...document.querySelectorAll('.dSel:checked')].map(x => x.value);
   if (!cods.length) return toast('Seleccione al menos una estiba', 'alerta');
-  const id = await rpc('fn_despachar_macondo', {p_codigos: cods, p_placa: null, p_conductor: PERFIL.nombre});
+  const id = await rpc('fn_despachar_macondo', {p_codigos: cods, p_placa: null, p_conductor: PERFIL.nombre, p_fecha: fechaVal('dFecha')});
   toast('Remisión generada'); await mostrarRemision(id); vDespacho('nuevo');
 });
 ACC.verRemision = el => mostrarRemision(Number(el.dataset.id));
@@ -580,15 +589,14 @@ async function vSecado(sub = 'remisiones') {
   }
   const d = await q(sb.from('estiba').select('codigo,consecutivo_macondo,espesor_pulg,largo_pies,pies_humedos,especie(nombre)').eq('estado', 'SECA_MACONDO').order('codigo'));
   const mmax = Number(m.par.merma_max_pct || 8);
-  $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Según el documento de despacho de Macondo: marque las estibas, y escriba los pies secos medidos y la humedad final.</p>
+  $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Según el documento de Macondo, marque las estibas que despachó. Los pies secos vienen iguales a los húmedos; cámbielos solo si Macondo reporta otra medida.</p>
     <ul class="lista">${d.map(x => `<li><input type="checkbox" class="sSel" value="${esc(x.codigo)}"><div class="crece"><b>${esc(x.codigo)}</b> · PKT ${esc(x.consecutivo_macondo || '—')} · ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}" · húmeda ${num(x.pies_humedos)} pies
-    <div class="fila" style="margin-top:6px"><input class="sPies" data-c="${esc(x.codigo)}" data-h="${x.pies_humedos}" placeholder="Pies secos" inputmode="decimal"><input class="sHum" data-c="${esc(x.codigo)}" placeholder="% humedad" inputmode="decimal"></div>
+    <div class="fila" style="margin-top:6px"><input class="sPies" data-c="${esc(x.codigo)}" data-h="${x.pies_humedos}" value="${Number(x.pies_humedos)}" placeholder="Pies secos" inputmode="decimal"><input class="sHum" data-c="${esc(x.codigo)}" placeholder="% humedad" inputmode="decimal"></div>
     <span class="nota sMerma" data-c="${esc(x.codigo)}"></span></div></li>`).join('') || '<li>No hay estibas secas en Macondo</li>'}</ul>
-    <label>N.º de documento de Macondo</label><input id="sDoc"><label>Foto del documento (opcional)</label><input id="sFoto" type="file" accept="image/*" capture="environment">
+    <label>N.º de documento de Macondo</label><input id="sDoc">${campoFecha('sFecha', 'Fecha del despacho de Macondo')}<label>Foto del documento (opcional)</label><input id="sFoto" type="file" accept="image/*" capture="environment">
     <button class="boton" data-acc="despachoSeco">Registrar despacho seco</button></div>`;
   document.querySelectorAll('.sPies').forEach(i => i.addEventListener('input', () => {
     const c = i.dataset.c, h = Number(i.dataset.h), p = Number(i.value.replace(',', '.'));
-    document.querySelector(`.sSel[value="${c}"]`).checked = !!i.value;
     const mm = document.querySelector(`.sMerma[data-c="${c}"]`);
     if (p) { const mer = 100 * (1 - p / h); mm.innerHTML = `Merma: <b style="color:${mer > mmax ? 'var(--rojo)' : 'var(--verde)'}">${mer.toFixed(1)}%</b>${mer > mmax ? ' (supera el ' + mmax + '%)' : ''}`; } else mm.textContent = '';
   }));
@@ -642,7 +650,7 @@ ACC.despachoSeco = btn => conBoton(btn, async () => {
   const pies = sel.map(c => Number(document.querySelector(`.sPies[data-c="${c}"]`).value.replace(',', '.')));
   if (pies.some(p => !p)) return toast('Escriba los pies secos de cada estiba marcada', 'alerta');
   const hum = sel.map(c => { const v = document.querySelector(`.sHum[data-c="${c}"]`).value.replace(',', '.'); return v ? Number(v) : null; });
-  const rec = await rpc('fn_despacho_seco', {p_documento: val('sDoc'), p_codigos: sel, p_pies_secos: pies, p_humedad: hum});
+  const rec = await rpc('fn_despacho_seco', {p_documento: val('sDoc'), p_codigos: sel, p_pies_secos: pies, p_humedad: hum, p_fecha: fechaVal('sFecha')});
   const foto = await subirFoto('sFoto', 'despachos_secos');
   if (foto) await rpc('fn_soporte_despacho_seco', {p_rec: rec, p_foto: foto});
   const txt = `*Macondo despacha madera seca – documento ${val('sDoc')}*\n` + sel.map((c, i) => `${c} · ${num(pies[i])} pies secos${hum[i] != null ? ' · ' + hum[i] + '% hum.' : ''}`).join('\n') +
@@ -679,24 +687,27 @@ async function vB9(sub = 'recibir') {
     <button class="boton verde" data-acc="recibirB9" data-id="${x.recepcion_id}" data-doc="${esc(x.documento_macondo)}">Recibido a satisfacción</button>
     <button class="boton sec" data-acc="novedadB9" data-id="${x.recepcion_id}" data-doc="${esc(x.documento_macondo)}">Recibir con novedad</button></div>`).join('') || '<div class="aviso verde">No hay despachos secos pendientes por recibir.</div>'}`;
 }
-ACC.recibirB9 = btn => conBoton(btn, async () => {
-  await rpc('fn_recibir_seca_b9', {p_rec: Number(btn.dataset.id), p_usuario: PERFIL.usuario_id, p_satisfaccion: true, p_obs: null});
+ACC.recibirB9 = el => abrirModal(`<h3>Recibido a satisfacción · ${esc(el.dataset.doc)}</h3>${campoFecha('rbFecha', 'Fecha en que llegó a Bodega 9')}
+  <button class="boton verde" data-acc="confirmarRecibido" data-id="${el.dataset.id}" data-doc="${esc(el.dataset.doc)}">Confirmar recibido</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+ACC.confirmarRecibido = btn => conBoton(btn, async () => {
+  await rpc('fn_recibir_seca_b9', {p_rec: Number(btn.dataset.id), p_usuario: PERFIL.usuario_id, p_satisfaccion: true, p_obs: null, p_fecha: fechaVal('rbFecha')});
   vB9('recibir'); avisoGrupo('Madera seca ingresada a Bodega 9', `*Recibido a satisfacción en Bodega 9*\nDocumento Macondo ${btn.dataset.doc}` + firma());
 });
 ACC.novedadB9 = el => abrirModal(`<h3>Recibir con novedad</h3><div class="aviso amarillo">La madera NO entrará al inventario de Bodega 9 hasta que gerencia resuelva la novedad.</div>
-  <label>Describa la novedad</label><textarea id="nvObs" rows="3"></textarea>
+  <label>Describa la novedad</label><textarea id="nvObs" rows="3"></textarea>${campoFecha('nvFecha')}
   <button class="boton rojo" data-acc="guardarNovedad" data-id="${el.dataset.id}" data-doc="${esc(el.dataset.doc)}">Registrar novedad</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
 ACC.guardarNovedad = btn => conBoton(btn, async () => {
   if (!val('nvObs')) return toast('Describa la novedad', 'alerta');
-  await rpc('fn_recibir_seca_b9', {p_rec: Number(btn.dataset.id), p_usuario: PERFIL.usuario_id, p_satisfaccion: false, p_obs: val('nvObs')});
+  await rpc('fn_recibir_seca_b9', {p_rec: Number(btn.dataset.id), p_usuario: PERFIL.usuario_id, p_satisfaccion: false, p_obs: val('nvObs'), p_fecha: fechaVal('nvFecha')});
   vB9('recibir'); avisoGrupo('Novedad registrada', `*NOVEDAD en recibido de madera seca*\nDocumento Macondo ${btn.dataset.doc}\n${val('nvObs')}` + firma());
 });
 
 /* =====================================================================
    PRODUCCIÓN
    ===================================================================== */
-async function vProduccion(sub = 'pedir') {
-  const t = pestanas([['pedir', 'Pedir madera'], ['plan', 'Plan / OP']], sub, 'produccion');
+async function vProduccion(sub = 'plan') {
+  const t = pestanas([['plan', 'Plan / OP']], 'plan', 'produccion');
+  if (sub === 'pedir') sub = 'plan';
   const m = await maestros();
   const ops = await q(sb.from('orden_produccion').select('*').in('estado', ['PLANEADA', 'EN_PROCESO']).order('fecha_programada'));
   if (sub === 'plan') {
@@ -755,24 +766,79 @@ ACC.guardarOP = btn => conBoton(btn, async () => {
 /* =====================================================================
    ENTREGAS (montacargas): propone la estiba seca más vieja (FIFO)
    ===================================================================== */
-async function vEntregas(sub = 'solicitudes', extra) {
-  const t = pestanas([['solicitudes', 'Solicitudes'], ['devolucion', 'Devolución']], sub, 'entregas');
-  if (sub === 'devolucion') {
-    $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Sobrante de selección que regresa a Bodega 9: se suma a la estiba y se resta de la OP.</p>
-      <label>Código de la estiba</label><div class="fila"><input id="dvCod" autocapitalize="characters"><button class="boton azul chico" style="flex:0 0 auto" data-acc="escDev">📷</button></div>
-      <label>OP</label><input id="dvOp" autocapitalize="characters"><label>Pies que regresan</label><input id="dvPies" inputmode="decimal">
-      <label>Observación</label><input id="dvObs"><button class="boton" data-acc="guardarDev">Registrar devolución</button></div>`;
-    return;
-  }
+async function vEntregas(sub = 'salida', extra) {
+  const t = pestanas([['salida', 'Salida a producción'], ['historial', 'Salidas recientes']], sub, 'entregas');
   if (sub === 'atender' && extra) return atenderSolicitud(Number(extra));
-  const s = await q(sb.from('solicitud_madera').select('solicitud_id,op,fecha,espesor_pulg,largo_pies,pies_solicitados,especie(nombre),orden_produccion(cliente,referencia)').eq('estado', 'ABIERTA').order('fecha'));
-  const ids = s.map(x => x.solicitud_id);
-  const movs = ids.length ? await q(sb.from('movimiento_b9').select('solicitud_id,pies').in('solicitud_id', ids)) : [];
-  $app.innerHTML = t + `<button class="boton" data-acc="nuevoPedido" style="margin:0 0 12px">+ Nuevo pedido de producción</button>
-    <ul class="lista">${s.map(x => { const ent = -movs.filter(mv => mv.solicitud_id === x.solicitud_id).reduce((a, mv) => a + Number(mv.pies), 0);
-    return `<li><div class="crece"><b>${esc(x.op)}</b> · ${esc(x.orden_produccion?.cliente || '')} · ${esc(x.orden_produccion?.referencia || '')}<br>
-    ${esc(x.especie.nombre)} ${num(x.espesor_pulg, 2)}"${x.largo_pies ? ' × ' + num(x.largo_pies, 1) + "'" : ''} · <b>${num(x.pies_solicitados)} pies</b>${ent ? ` · entregado ${num(ent)}` : ''}<br>
-    <span class="nota">${fechaHora(x.fecha)}</span></div><button class="boton chico" data-acc="ir" data-ruta="entregas/atender/${x.solicitud_id}">Atender</button></li>`; }).join('') || '<li>No hay solicitudes abiertas</li>'}</ul>`;
+  if (sub === 'historial') return vHistorialSalidas(t);
+  return vSalida(t);
+}
+async function vSalida(t) {
+  const m = await maestros();
+  const ops = await q(sb.from('orden_produccion').select('op,cliente,referencia').in('estado', ['PLANEADA', 'EN_PROCESO']).order('op', {ascending: false}));
+  $app.innerHTML = t + `<div class="tarjeta">
+    <label>OP</label><select id="slOp"><option value="">— Seleccione —</option>${ops.map(o => `<option value="${esc(o.op)}">${esc(o.op)} · ${esc(o.cliente)} · ${esc(o.referencia)}</option>`).join('')}<option value="__nueva">+ OP nueva…</option></select>
+    <div id="slNueva" class="oculto"><label>Número de OP</label><input id="slNum" autocapitalize="characters">
+      <label>Cliente</label><select id="slCli">${CLIENTES.map(c => `<option>${c}</option>`).join('')}</select><label>Referencia</label><input id="slRef"></div>
+    <label>Especie</label>${opciones('slEsp', m.especies.map(e => e.nombre), 'ROBLE')}
+    <label>Espesor</label>${opciones('slEspesor', ESPESORES, '', '"')}
+    <label>Largo</label>${opciones('slLargo', ['Todos', ...LARGOS], 'Todos')}
+    ${campoFecha('slFecha', 'Fecha de la salida')}</div>
+    <div id="slLista"><p class="nota">Escoja el espesor para ver las estibas secas disponibles.</p></div>`;
+  document.getElementById('slOp').addEventListener('change', e => document.getElementById('slNueva').classList.toggle('oculto', e.target.value !== '__nueva'));
+  ['slEsp', 'slEspesor', 'slLargo'].forEach(id => document.getElementById(id).addEventListener('cambio', cargarDisponibles));
+}
+async function cargarDisponibles() {
+  const esp = opcionVal('slEsp'), espe = opcionVal('slEspesor'), lar = opcionVal('slLargo'), box = document.getElementById('slLista');
+  if (!espe) return;
+  box.innerHTML = '<p class="cargando">Buscando…</p>';
+  const d = await todo('v_saldo_b9', 'codigo,largo_pies,saldo_pies,fecha_entrada_b9,proveedor', x => {
+    x = x.gt('saldo_pies', 0).eq('especie', esp).eq('espesor_pulg', Number(espe));
+    if (lar !== 'Todos') x = x.eq('largo_pies', Number(lar));
+    return x.order('fecha_entrada_b9').order('codigo');
+  });
+  CACHE.disponibles = d;
+  box.innerHTML = `<div class="tarjeta"><b>${d.length} estibas secas de ${esc(esp)} ${espe}"${lar !== 'Todos' ? ' × ' + lar + "'" : ''}</b>
+    <span class="nota"> · ${num(d.reduce((a, x) => a + Number(x.saldo_pies), 0))} pies · la más vieja primero</span>
+    <div class="grilla">${d.map((x, i) => `<label class="ficha"><input type="checkbox" class="slSel" value="${esc(x.codigo)}" data-pies="${x.saldo_pies}" data-i="${i}">
+      <b>${esc(x.codigo)}</b> · ${num(x.saldo_pies)} p<br>Largo ${num(x.largo_pies, 1)}'${i === 0 ? ' <span class="chip VERDE">Primero</span>' : ''}<br>
+      <span class="nota">En B9 hace ${dias(x.fecha_entrada_b9)} d</span></label>`).join('') || '<p>No hay estibas secas de esta medida.</p>'}</div>
+    <p id="slResumen" class="aviso verde">0 estibas seleccionadas</p>
+    <button class="boton verde" data-acc="registrarSalida">Registrar salida a producción</button></div>`;
+  document.querySelectorAll('.slSel').forEach(c => c.addEventListener('change', () => {
+    const sel = [...document.querySelectorAll('.slSel:checked')];
+    document.getElementById('slResumen').textContent = `${sel.length} estibas seleccionadas · ${num(sel.reduce((a, x) => a + Number(x.dataset.pies), 0))} pies`;
+  }));
+}
+ACC.registrarSalida = btn => conBoton(btn, async () => {
+  const m = await maestros(), lar = opcionVal('slLargo');
+  const sel = [...document.querySelectorAll('.slSel:checked')].sort((a, b) => a.dataset.i - b.dataset.i);
+  let op = val('slOp');
+  if (!op) return toast('Escoja la OP', 'alerta');
+  if (!sel.length) return toast('Seleccione las estibas que entrega', 'alerta');
+  if (op === '__nueva') {
+    op = val('slNum').toUpperCase();
+    if (!op || !val('slRef')) return toast('Escriba número de OP y referencia', 'alerta');
+    await q(sb.from('orden_produccion').insert({op, cliente: val('slCli'), referencia: val('slRef'), cantidad: 0, fecha_programada: hoyISO()}));
+  }
+  const total = sel.reduce((a, x) => a + Number(x.dataset.pies), 0);
+  const sol = await q(sb.from('solicitud_madera').insert({op, especie_id: m.especieId(opcionVal('slEsp')), espesor_pulg: Number(opcionVal('slEspesor')),
+    largo_pies: lar === 'Todos' ? null : Number(lar), pies_solicitados: total, solicitado_por: PERFIL.usuario_id}).select('solicitud_id').single());
+  const alertas = [];
+  for (const c of sel) {
+    const r = await rpc('fn_entregar_estiba', {p_solicitud: sol.solicitud_id, p_codigo: c.value, p_pies: null, p_usuario: PERFIL.usuario_id, p_obs: null, p_fecha: fechaVal('slFecha')});
+    if (r.includes('ALERTA')) alertas.push(`${c.value}: ${r.replace('Entregada. ', '')}`);
+  }
+  const txt = `*Salida de madera a producción*\nOP ${op} · ${opcionVal('slEsp')} ${opcionVal('slEspesor')}"\n` +
+    sel.map(c => `${c.value} · ${num(c.dataset.pies)} pies`).join('\n') + `\n*Total: ${sel.length} estibas · ${num(total)} pies*` +
+    (alertas.length ? `\n⚠️ No se entregó la más vieja en ${alertas.length} caso(s)` : '') + firma();
+  await cargarDisponibles();
+  avisoGrupo(alertas.length ? 'Salida registrada con alerta FIFO' : 'Salida registrada', txt);
+});
+async function vHistorialSalidas(t) {
+  const d = await q(sb.from('movimiento_b9').select('fecha,pies,op,cumple_fifo,estiba!movimiento_b9_estiba_id_fkey(codigo,espesor_pulg,largo_pies,especie(nombre))')
+    .eq('tipo', 'SALIDA_OP').order('fecha', {ascending: false}).limit(60));
+  $app.innerHTML = t + `<ul class="lista">${d.filter(x => x.estiba).map(x => `<li><div class="crece"><b>${esc(x.estiba.codigo)}</b> · ${esc(x.estiba.especie?.nombre || '')} ${num(x.estiba.espesor_pulg, 2)}" × ${num(x.estiba.largo_pies, 1)}' · ${num(Math.abs(x.pies))} pies<br>
+    <span class="nota">OP ${esc(x.op)} · ${fechaHora(x.fecha)}</span></div>${x.cumple_fifo === false ? '<span class="chip AMARILLO">FIFO</span>' : ''}</li>`).join('') || '<li>Sin salidas registradas</li>'}</ul>`;
 }
 async function atenderSolicitud(id) {
   const s = await q(sb.from('solicitud_madera').select('*,especie(nombre),orden_produccion(cliente,referencia)').eq('solicitud_id', id).single());
@@ -790,7 +856,7 @@ async function atenderSolicitud(id) {
     : '<div class="aviso rojo">No hay estibas secas disponibles de esa especie y medida.</div>'}
     <div class="tarjeta"><button class="boton azul" data-acc="escEntrega">📷 Escanear estiba que entrego</button>
     <label>o escriba el código</label><input id="enCod" autocapitalize="characters" value="">
-    <label>Pies entregados (vacío = la estiba completa)</label><input id="enPies" inputmode="decimal">
+    <label>Pies entregados (vacío = la estiba completa)</label><input id="enPies" inputmode="decimal">${campoFecha('enFecha', 'Fecha de la entrega')}
     <button class="boton verde" data-acc="entregar" data-id="${id}">Confirmar entrega</button></div>`;
 }
 ACC.nuevoPedido = async () => {
@@ -823,16 +889,10 @@ ACC.guardarPedido = btn => conBoton(btn, async () => {
 ACC.escEntrega = async () => { const c = await escanear(); if (c) document.getElementById('enCod').value = c; };
 ACC.entregar = btn => conBoton(btn, async () => {
   if (!val('enCod')) return toast('Escanee o escriba el código', 'alerta');
-  const r = await rpc('fn_entregar_estiba', {p_solicitud: Number(btn.dataset.id), p_codigo: val('enCod').toUpperCase(), p_pies: numVal('enPies'), p_usuario: PERFIL.usuario_id, p_obs: null});
+  const r = await rpc('fn_entregar_estiba', {p_solicitud: Number(btn.dataset.id), p_codigo: val('enCod').toUpperCase(), p_pies: numVal('enPies'), p_usuario: PERFIL.usuario_id, p_obs: null, p_fecha: fechaVal('enFecha')});
   const cod = val('enCod').toUpperCase(), op = CACHE.solActual?.op || '';
   await atenderSolicitud(Number(btn.dataset.id));
   avisoGrupo(r, `*Entrega de madera a producción*\nOP ${op} · estiba ${cod}${numVal('enPies') ? ' · ' + num(numVal('enPies')) + ' pies' : ''}${r.includes('ALERTA') ? '\n⚠️ ' + r : ''}` + firma());
-});
-ACC.escDev = async () => { const c = await escanear(); if (c) document.getElementById('dvCod').value = c; };
-ACC.guardarDev = btn => conBoton(btn, async () => {
-  if (!val('dvCod') || !val('dvOp') || !numVal('dvPies')) return toast('Complete código, OP y pies', 'alerta');
-  await rpc('fn_devolver', {p_codigo: val('dvCod').toUpperCase(), p_op: val('dvOp').toUpperCase(), p_pies: numVal('dvPies'), p_usuario: PERFIL.usuario_id, p_obs: val('dvObs') || null});
-  toast('Devolución registrada'); vEntregas('devolucion');
 });
 
 /* =====================================================================
