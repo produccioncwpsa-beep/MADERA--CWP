@@ -708,13 +708,17 @@ async function vProduccion(sub = 'plan') {
   const m = await maestros();
   const ops = await q(sb.from('orden_produccion').select('*').in('estado', ['PLANEADA', 'EN_PROCESO']).order('fecha_programada'));
   if (sub === 'plan') {
-    const cons = await todo('v_consumo_op');
+    const ids = ops.map(o => o.op);
+    const items = ids.length ? await q(sb.from('op_item').select('*').in('op', ids).order('item_id')) : [];
+    const sal = ids.length ? await q(sb.from('movimiento_b9').select('op,pies,estiba!movimiento_b9_estiba_id_fkey(espesor_pulg,especie(nombre))').eq('tipo', 'SALIDA_OP').in('op', ids)) : [];
     $app.innerHTML = t + `<button class="boton" data-acc="nuevaOP">+ Nueva OP</button><h3>OP abiertas</h3>${ops.map(o => {
-      const rs = cons.filter(c => c.op === o.op);
-      return `<div class="tarjeta"><b>${esc(o.op)}</b> · ${esc(o.cliente)} · ${esc(o.referencia)} · ${num(o.cantidad)} und<br><span class="nota">${fecha(o.fecha_programada)} · ${o.estado}</span>
-      ${rs.map(r => { const p = r.pies_requeridos ? Math.min(100, 100 * r.pies_entregados / r.pies_requeridos) : 0;
-        return `<div style="margin-top:8px"><span class="nota">${esc(r.especie)} ${num(r.espesor_pulg, 2)}": ${num(r.pies_entregados)} de ${num(r.pies_requeridos)} pies</span><div class="barra-avance"><div style="width:${p}%"></div></div></div>`; }).join('')}
-      <button class="boton sec chico" style="margin-top:10px" data-acc="cerrarOP" data-op="${esc(o.op)}">Cerrar OP</button></div>`; }).join('') || '<p class="nota">No hay OP abiertas.</p>'}`;
+      const it = items.filter(x => x.op === o.op), sx = sal.filter(x => x.op === o.op && x.estiba), g = {};
+      sx.forEach(x => { const k = `${x.estiba.especie.nombre} ${num(x.estiba.espesor_pulg, 2)}"`; g[k] = g[k] || {n: 0, p: 0}; g[k].n++; g[k].p += Math.abs(Number(x.pies)); });
+      return `<div class="tarjeta"><b>OP ${esc(o.op)}</b> <span class="nota">· ${fecha(o.fecha_programada)} · ${o.estado === 'EN_PROCESO' ? 'En proceso' : 'Planeada'}</span>
+      ${it.length ? `<table class="tabla" style="margin-top:8px;width:100%;min-width:0;table-layout:fixed;font-size:13px"><tr><th style="width:40%">Cliente</th><th>Producto</th><th class="derecha" style="width:56px">Cant.</th></tr>${it.map(x => `<tr><td style="white-space:normal;word-break:break-word">${esc(x.cliente)}</td><td style="white-space:normal;word-break:break-word">${esc(x.producto)}</td><td class="derecha">${num(x.cantidad)}</td></tr>`).join('')}</table>`
+        : `<p class="nota">${esc(o.cliente || '')} · ${esc(o.referencia || '')} · ${num(o.cantidad)} und</p>`}
+      <p class="nota" style="margin-top:8px"><b>Madera entregada:</b> ${Object.entries(g).map(([k, v]) => `${k}: ${v.n} estibas · ${num(v.p)} pies`).join(' | ') || 'todavía nada'}</p>
+      <button class="boton sec chico" style="margin-top:6px" data-acc="cerrarOP" data-op="${esc(o.op)}">Cerrar OP</button></div>`; }).join('') || '<p class="nota">No hay OP abiertas.</p>'}`;
     return;
   }
   const sols = await q(sb.from('solicitud_madera').select('*,especie(nombre)').eq('estado', 'ABIERTA').order('fecha', {ascending: false}));
@@ -738,25 +742,26 @@ ACC.pedirMadera = btn => conBoton(btn, async () => {
 });
 ACC.anularSol = btn => conBoton(btn, async () => { await q(sb.from('solicitud_madera').update({estado: 'ANULADA'}).eq('solicitud_id', Number(btn.dataset.id))); toast('Solicitud anulada'); vProduccion('pedir'); });
 ACC.cerrarOP = btn => conBoton(btn, async () => { if (!confirm('¿Cerrar la OP ' + btn.dataset.op + '?')) return; await q(sb.from('orden_produccion').update({estado: 'CERRADA'}).eq('op', btn.dataset.op)); toast('OP cerrada'); vProduccion('plan'); });
-ACC.nuevaOP = async () => {
-  const m = await maestros();
-  const filaReq = () => `<div class="fila reqF" style="margin-top:6px"><select class="rqEsp">${m.especies.map(e => `<option value="${e.especie_id}">${e.nombre}</option>`).join('')}</select>
-    <select class="rqEspesor">${ESPESORES.map(e => `<option value="${e}">${e}"</option>`).join('')}</select><input class="rqPies" placeholder="Pies" inputmode="decimal"></div>`;
-  CACHE.filaReq = filaReq;
-  abrirModal(`<h3>Nueva OP</h3><label>Número de OP</label><input id="opNum" autocapitalize="characters">
-    <label>Cliente</label><select id="opCli">${CLIENTES.map(c => `<option>${c}</option>`).join('')}</select>
-    <label>Referencia</label><input id="opRef"><div class="fila"><div><label>Cantidad</label><input id="opCant" inputmode="numeric"></div>
-    <div><label>Fecha programada</label><input id="opFecha" type="date" value="${new Date().toISOString().slice(0, 10)}"></div></div>
-    <label>Madera requerida</label><div id="opReqs">${filaReq()}</div><button class="boton sec chico" style="margin-top:8px" data-acc="masReq">+ Otro espesor</button>
+const filaItem = () => `<div class="tarjeta itemF" style="padding:10px;margin:8px 0"><label>Cliente</label><select class="itCli">${CLIENTES.map(c => `<option>${c}</option>`).join('')}</select>
+  <div class="fila"><div style="flex:2"><label>Producto</label><input class="itProd"></div><div><label>Cantidad</label><input class="itCant" inputmode="numeric"></div></div></div>`;
+ACC.nuevaOP = () => {
+  abrirModal(`<h3>Nueva OP</h3><div class="fila"><div><label>Número de OP</label><input id="opNum" autocapitalize="characters"></div>
+    <div><label>Fecha programada</label><input id="opFecha" type="date" value="${hoyISO()}"></div></div>
+    <p class="nota">Agregue cada producto con su cliente y cantidad. La madera la carga el yalero al hacer la salida a producción.</p>
+    <div id="opItems">${filaItem()}</div><button class="boton sec chico" data-acc="masItem">+ Otro producto</button>
     <button class="boton" data-acc="guardarOP">Guardar OP</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
 };
-ACC.masReq = () => document.getElementById('opReqs').insertAdjacentHTML('beforeend', CACHE.filaReq());
+ACC.masItem = () => document.getElementById('opItems').insertAdjacentHTML('beforeend', filaItem());
 ACC.guardarOP = btn => conBoton(btn, async () => {
-  if (!val('opNum') || !val('opRef') || !numVal('opCant')) return toast('Complete OP, referencia y cantidad', 'alerta');
-  const reqs = [...document.querySelectorAll('.reqF')].map(f => ({op: val('opNum').toUpperCase(), especie_id: Number(f.querySelector('.rqEsp').value),
-    espesor_pulg: Number(f.querySelector('.rqEspesor').value), pies_requeridos: Number(f.querySelector('.rqPies').value.replace(',', '.'))})).filter(r => r.pies_requeridos > 0);
-  await q(sb.from('orden_produccion').insert({op: val('opNum').toUpperCase(), cliente: val('opCli'), referencia: val('opRef'), cantidad: numVal('opCant'), fecha_programada: val('opFecha')}));
-  if (reqs.length) await q(sb.from('op_requerimiento').insert(reqs));
+  const op = val('opNum').toUpperCase();
+  const items = [...document.querySelectorAll('.itemF')].map(f => ({op, cliente: f.querySelector('.itCli').value, producto: f.querySelector('.itProd').value.trim(),
+    cantidad: Number(f.querySelector('.itCant').value.replace(/\D/g, ''))})).filter(x => x.producto || x.cantidad);
+  if (!op) return toast('Escriba el número de OP', 'alerta');
+  if (!items.length || items.some(x => !x.producto || !x.cantidad)) return toast('Cada producto necesita nombre y cantidad', 'alerta');
+  const clientes = [...new Set(items.map(x => x.cliente))];
+  await q(sb.from('orden_produccion').insert({op, cliente: clientes.length > 1 ? 'VARIOS' : clientes[0],
+    referencia: items.map(x => x.producto).join(', ').slice(0, 200), cantidad: items.reduce((a, x) => a + x.cantidad, 0), fecha_programada: val('opFecha') || hoyISO()}));
+  await q(sb.from('op_item').insert(items));
   cerrarModal(); toast('OP creada'); vProduccion('plan');
 });
 
@@ -773,15 +778,13 @@ async function vSalida(t) {
   const m = await maestros();
   const ops = await q(sb.from('orden_produccion').select('op,cliente,referencia').in('estado', ['PLANEADA', 'EN_PROCESO']).order('op', {ascending: false}));
   $app.innerHTML = t + `<div class="tarjeta">
-    <label>OP</label><select id="slOp"><option value="">— Seleccione —</option>${ops.map(o => `<option value="${esc(o.op)}">${esc(o.op)} · ${esc(o.cliente)} · ${esc(o.referencia)}</option>`).join('')}<option value="__nueva">+ OP nueva…</option></select>
-    <div id="slNueva" class="oculto"><label>Número de OP</label><input id="slNum" autocapitalize="characters">
-      <label>Cliente</label><select id="slCli">${CLIENTES.map(c => `<option>${c}</option>`).join('')}</select><label>Referencia</label><input id="slRef"></div>
+    <label>OP</label><select id="slOp"><option value="">— Seleccione —</option>${ops.map(o => `<option value="${esc(o.op)}">${esc(o.op)} · ${esc(o.cliente)} · ${esc(o.referencia)}</option>`).join('')}</select>
+    ${ops.length ? '' : '<p class="aviso amarillo">No hay OP abiertas. Deben crearse primero en Producción › Plan / OP.</p>'}
     <label>Especie</label>${opciones('slEsp', m.especies.map(e => e.nombre), 'ROBLE')}
     <label>Espesor</label>${opciones('slEspesor', ESPESORES, '', '"')}
     <label>Largo</label>${opciones('slLargo', ['Todos', ...LARGOS], 'Todos')}
     ${campoFecha('slFecha', 'Fecha de la salida')}</div>
     <div id="slLista"><p class="nota">Escoja el espesor para ver las estibas secas disponibles.</p></div>`;
-  document.getElementById('slOp').addEventListener('change', e => document.getElementById('slNueva').classList.toggle('oculto', e.target.value !== '__nueva'));
   ['slEsp', 'slEspesor', 'slLargo'].forEach(id => document.getElementById(id).addEventListener('cambio', cargarDisponibles));
 }
 async function cargarDisponibles() {
@@ -812,11 +815,6 @@ ACC.registrarSalida = btn => conBoton(btn, async () => {
   let op = val('slOp');
   if (!op) return toast('Escoja la OP', 'alerta');
   if (!sel.length) return toast('Seleccione las estibas que entrega', 'alerta');
-  if (op === '__nueva') {
-    op = val('slNum').toUpperCase();
-    if (!op || !val('slRef')) return toast('Escriba número de OP y referencia', 'alerta');
-    await q(sb.from('orden_produccion').insert({op, cliente: val('slCli'), referencia: val('slRef'), cantidad: 0, fecha_programada: hoyISO()}));
-  }
   const total = sel.reduce((a, x) => a + Number(x.dataset.pies), 0);
   const sol = await q(sb.from('solicitud_madera').insert({op, especie_id: m.especieId(opcionVal('slEsp')), espesor_pulg: Number(opcionVal('slEspesor')),
     largo_pies: lar === 'Todos' ? null : Number(lar), pies_solicitados: total, solicitado_por: PERFIL.usuario_id}).select('solicitud_id').single());
