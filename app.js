@@ -241,7 +241,7 @@ ACC.recargar = () => iniciar();
    ===================================================================== */
 const TODOS = Object.keys(ROLES);
 const MODULOS = [
-  {id: 'panel', nombre: 'Panel y semáforos', icono: '📊', roles: ['ADMIN', 'CONSULTA'], f: vPanel},
+  {id: 'panel', nombre: 'Panel y semáforos', icono: '📊', roles: ['ADMIN', 'CONSULTA', 'ALMACEN_B9'], f: vPanel},
   {id: 'recepcion', nombre: 'Recibir madera', icono: '🪵', roles: ['RECEPCION', 'COMPRAS'], f: vRecepcion},
   {id: 'despacho', nombre: 'Despachar a Macondo', icono: '🚚', roles: ['ALMACEN_B9', 'SECADO'], f: vDespacho},
   {id: 'compras', nombre: 'Liquidaciones', icono: '💵', roles: ['COMPRAS'], f: vCompras},
@@ -828,11 +828,16 @@ ACC.registrarSalida = btn => conBoton(btn, async () => {
   await cargarDisponibles();
   avisoGrupo(alertas.length ? 'Salida registrada con alerta FIFO' : 'Salida registrada', txt);
 });
+ACC.anularSalida = btn => conBoton(btn, async () => {
+  if (!confirm(`¿Anular la salida de ${btn.dataset.c}? La estiba vuelve a Bodega 9.`)) return;
+  toast(await rpc('fn_anular_salida', {p_mov: Number(btn.dataset.id)})); vEntregas('historial');
+});
 async function vHistorialSalidas(t) {
-  const d = await q(sb.from('movimiento_b9').select('fecha,pies,op,cumple_fifo,estiba!movimiento_b9_estiba_id_fkey(codigo,espesor_pulg,largo_pies,especie(nombre))')
+  const d = await q(sb.from('movimiento_b9').select('movimiento_id,fecha,pies,op,cumple_fifo,estiba!movimiento_b9_estiba_id_fkey(codigo,espesor_pulg,largo_pies,especie(nombre))')
     .eq('tipo', 'SALIDA_OP').order('fecha', {ascending: false}).limit(60));
   $app.innerHTML = t + `<ul class="lista">${d.filter(x => x.estiba).map(x => `<li><div class="crece"><b>${esc(x.estiba.codigo)}</b> · ${esc(x.estiba.especie?.nombre || '')} ${num(x.estiba.espesor_pulg, 2)}" × ${num(x.estiba.largo_pies, 1)}' · ${num(Math.abs(x.pies))} pies<br>
-    <span class="nota">OP ${esc(x.op)} · ${fechaHora(x.fecha)}</span></div>${x.cumple_fifo === false ? '<span class="chip AMARILLO">FIFO</span>' : ''}</li>`).join('') || '<li>Sin salidas registradas</li>'}</ul>`;
+    <span class="nota">OP ${esc(x.op)} · ${fechaHora(x.fecha)}</span></div>${x.cumple_fifo === false ? '<span class="chip AMARILLO">FIFO</span>' : ''}
+    <button class="boton sec chico" style="color:#b3261e;border-color:#b3261e" data-acc="anularSalida" data-id="${x.movimiento_id}" data-c="${esc(x.estiba.codigo)}">Anular</button></li>`).join('') || '<li>Sin salidas registradas</li>'}</ul>`;
 }
 async function atenderSolicitud(id) {
   const s = await q(sb.from('solicitud_madera').select('*,especie(nombre),orden_produccion(cliente,referencia)').eq('solicitud_id', id).single());
