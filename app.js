@@ -537,7 +537,57 @@ const textoLiq = () => { const {d, l} = CACHE.liq, h = d[0] || {};
     d.map(x => `${x.codigo} · ${x.especie} ${x.espesor_pulg}" × ${x.largo_pies}' · ${num(x.pies_humedos)} pies × ${pesos(x.precio_pie)} = ${pesos(x.valor_compra)}`).join('\n') +
     `\nBruto: ${pesos(h.valor_bruto)}\nDescuentos: ${pesos(h.descuentos)}\n*Neto: ${pesos(h.valor_neto)}*\nFavor confirmar si está de acuerdo.`; };
 ACC.whatsLiq = () => whatsapp(textoLiq());
-ACC.imprimirLiq = () => imprimir('Liquidación', `<pre style="font-size:14px;white-space:pre-wrap">${esc(textoLiq().replace(/\*/g, ''))}</pre>`);
+ACC.imprimirLiq = async () => {
+  const {d, l} = CACHE.liq, h = d[0] || {};
+  const fe = await q(sb.from('estiba').select('fecha_recepcion').eq('liquidacion_id', l.liquidacion_id));
+  const fs = fe.map(x => x.fecha_recepcion).sort(), f1 = fecha(fs[0]), f2 = fecha(fs[fs.length - 1]);
+  const esp = [...new Set(d.map(x => x.especie))].join(' y ');
+  const n2 = v => num(v, Number(v) % 1 ? 1 : 0), m = v => pesos(v);
+  // Resumen por largo y espesor
+  const res = {};
+  d.forEach(x => { const k = `${Number(x.largo_pies)}|${Number(x.espesor_pulg)}`; res[k] = (res[k] || 0) + Number(x.pies_humedos); });
+  const filasRes = Object.entries(res).sort((a, b) => { const [la, ea] = a[0].split('|').map(Number), [lb, eb] = b[0].split('|').map(Number); return la - lb || ea - eb; });
+  // Precios por categoría
+  const cat = {};
+  d.forEach(x => {
+    const larga = Number(x.largo_pies) >= 7, uno = Number(x.espesor_pulg) <= 1;
+    const nom = `${larga ? 'Larga' : 'Corta'} ${uno ? '1"' : '1,5" a 2,5"'}${x.precio_fuente === 'NEGOCIADO' ? ' (negociado)' : ''}`;
+    const k = nom + '|' + x.precio_pie;
+    cat[k] = cat[k] || {nom, precio: Number(x.precio_pie), pies: 0, total: 0, larga, uno};
+    cat[k].pies += Number(x.pies_humedos); cat[k].total += Number(x.valor_compra);
+  });
+  const cats = Object.values(cat).sort((a, b) => (a.uno - b.uno) || (a.larga - b.larga) || a.precio - b.precio);
+  const pies = d.reduce((a, x) => a + Number(x.pies_humedos), 0);
+  const piesLarga = d.filter(x => Number(x.largo_pies) >= 7).reduce((a, x) => a + Number(x.pies_humedos), 0);
+  const pct = v => pies ? Math.round(100 * v / pies) + '%' : '0%';
+  const css = `@page{size:letter;margin:10mm}body{margin:0;font-size:11px}
+    .enc{text-align:center;font-weight:bold;line-height:1.5;margin-bottom:10px}.enc div:first-child{font-size:15px}
+    .cols{display:flex;gap:14px;align-items:flex-start}.izq{flex:0 0 46%}.der{flex:1}
+    td,th{border:1px solid #444;padding:2px 5px;font-size:10.5px;text-align:center}th{background:#92d050}
+    .tit{border:2px solid #000;text-align:center;font-weight:bold;padding:5px;font-size:11px}
+    .r{text-align:right}.tot td{font-weight:bold}.cat td:first-child{background:#92d050;font-weight:bold;text-align:left}
+    .saldo td{background:#ffff00;font-weight:bold;font-size:12px}.prom td{border:none;text-align:left;font-weight:bold}
+    .alt td{background:#ebf1de}table{margin-bottom:10px}`;
+  const cuerpo = `<div class="enc"><div>COMPRA DE MADERA EN TABLAS</div><div>PROVEEDOR : ${esc(h.proveedor || '')}</div>
+    <div>ESTADO : HÚMEDA · ${esc(esp)}</div><div>FECHA : ${f1 === f2 ? f1 : f1 + ' al ' + f2} · LIQUIDACIÓN N.º ${l.consecutivo}</div></div>
+    <div class="cols"><div class="izq"><div class="tit">COMPRA Y CODIFICACIÓN DE MADERA</div>
+    <table><tr><th>#</th><th>COD</th><th>PIES TAB</th><th>LAR</th><th>ESP</th><th>CANT</th></tr>
+    ${d.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.codigo)}</td><td>${num(x.pies_humedos)}</td><td>${n2(x.largo_pies)}</td><td>${num(x.espesor_pulg, 1)}</td><td>${x.num_tablas ?? ''}</td></tr>`).join('')}
+    <tr class="tot"><td></td><td>TOTAL</td><td>${num(pies)}</td><td></td><td></td><td>${num(d.reduce((a, x) => a + Number(x.num_tablas || 0), 0))}</td></tr></table></div>
+    <div class="der"><div class="tit">RESUMEN</div>
+    <table><tr><th>Largo</th><th>Esp</th><th>FT</th></tr>
+    ${filasRes.map(([k, v], i) => { const [la, e] = k.split('|'); return `<tr class="${Math.floor(la) % 2 ? 'alt' : ''}"><td>${n2(la)}</td><td>${num(e, 1)}</td><td class="r">${num(v)}</td></tr>`; }).join('')}
+    <tr class="tot"><td colspan="2">TOTAL</td><td class="r">${num(pies)}</td></tr></table>
+    <table class="cat"><tr><th></th><th>Pies</th><th>Precio</th><th>Total</th></tr>
+    ${cats.map(c => `<tr><td>${c.nom}</td><td class="r">${num(c.pies)}</td><td class="r">${m(c.precio)}</td><td class="r">${m(c.total)}</td></tr>`).join('')}
+    <tr class="tot"><td>Total</td><td class="r">${num(pies)}</td><td></td><td class="r">${m(h.valor_bruto)}</td></tr></table>
+    <table class="prom"><tr><td>PROMEDIO CORTA</td><td>${pct(pies - piesLarga)}</td></tr><tr><td>PROMEDIO LARGA</td><td>${pct(piesLarga)}</td></tr>
+    <tr><td>PROMEDIO COMPRA</td><td>${m(pies ? Math.round(h.valor_bruto / pies) : 0)}</td></tr></table>
+    <table class="cat"><tr><td>DESCUENTOS (flete, otros)</td><td class="r">${m(h.descuentos)}</td></tr>
+    <tr class="saldo"><td>SALDO A PAGAR</td><td class="r">${m(h.valor_neto)}</td></tr></table>
+    <p style="font-size:10px">Estado: ${esc(l.estado)}${l.fecha_pago ? ' · Pagada ' + fecha(l.fecha_pago) + ' · Comp. ' + esc(l.comprobante_pago || '') : ''}</p></div></div>`;
+  imprimir(`Liquidación ${l.consecutivo} ${h.proveedor || ''}`, cuerpo, css);
+};
 
 /* =====================================================================
    SECADO (lo registra personal de CWP con los reportes de Macondo)
