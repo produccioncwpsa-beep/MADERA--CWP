@@ -154,11 +154,92 @@ function whatsapp(texto) { window.open('https://wa.me/?text=' + encodeURICompone
 /* Después de cada movimiento: aviso listo para el grupo de WhatsApp */
 function avisoGrupo(titulo, texto) {
   CACHE.avisoGrupo = texto;
-  abrirModal(`<div class="aviso verde">${esc(titulo)}</div><p class="nota">Mensaje para el grupo de WhatsApp:</p>
-    <pre style="white-space:pre-wrap;background:#f4efe6;border-radius:10px;padding:10px;font-size:14px">${esc(texto.replace(/\*/g, ''))}</pre>
-    <button class="boton verde" data-acc="enviarGrupo">Compartir en el grupo</button><button class="boton sec" data-acc="cerrar">Cerrar</button>`);
+  abrirModal(`<div class="aviso verde">${esc(titulo)}</div><p class="nota">Documento para el grupo de WhatsApp:</p>
+    ${vistaDoc(docDeTexto(texto))}
+    <button class="boton verde" data-acc="enviarGrupo">Compartir PDF</button><button class="boton sec" data-acc="cerrar">Cerrar</button>`);
 }
-ACC.enviarGrupo = () => { whatsapp(CACHE.avisoGrupo); cerrarModal(); };
+ACC.enviarGrupo = btn => conBoton(btn, async () => { await compartirPDF(docDeTexto(CACHE.avisoGrupo)); cerrarModal(); });
+
+/* ---------- Documentos en tabla y PDF ---------- */
+// Convierte un mensaje de texto en {titulo, antes[], cols[], filas[][], total, despues[]}
+function docDeTexto(texto) {
+  const lineas = texto.split('\n').map(x => x.trim()).filter(Boolean);
+  const doc = {titulo: lineas.shift().replace(/\*/g, ''), antes: [], filas: [], total: '', despues: []};
+  const ORDEN = ['Código', 'Especie', 'Espesor', 'Largo', 'Tablas', 'Pies', 'PKT', 'Detalle'];
+  const regs = [];
+  for (const l of lineas) {
+    const t = l.replace(/\*/g, '');
+    if (/^(CLT?\d+|[A-Z]{1,4}\d{2,})\b/.test(t) && (t.includes(' · ') || t.includes('→') || t.includes('(sin PKT)'))) {
+      const r = {}, [cod, ...resto] = t.split(' · ');
+      const m0 = cod.match(/^(\S+)\s*(?:→\s*(\S+)|\(sin PKT\))?/); r['Código'] = m0[1]; if (cod.includes('→')) r.PKT = m0[2]; else if (cod.includes('sin PKT')) r.PKT = 'sin PKT';
+      const det = [];
+      resto.forEach(p => {
+        let m;
+        if ((m = p.match(/^(ROBLE|TECA)\s+([\d.,]+)"\s*×\s*([\d.,]+)'$/))) { r.Especie = m[1]; r.Espesor = m[2].replace('.', ',') + '"'; r.Largo = m[3] + "'"; }
+        else if ((m = p.match(/^([\d.]+(?:,\d+)?) pies( secos)?$/))) r.Pies = m[1];
+        else if ((m = p.match(/^([\d.]+) tablas$/))) r.Tablas = m[1];
+        else det.push(p);
+      });
+      if (det.length) r.Detalle = det.join(' · ');
+      regs.push(r);
+    } else if (/^(Total:|\d+ estibas)/i.test(t)) doc.total = t;
+    else (regs.length ? doc.despues : doc.antes).push(t);
+  }
+  doc.cols = ORDEN.filter(c => regs.some(r => r[c] != null));
+  doc.filas = regs.map(r => doc.cols.map(c => r[c] ?? ''));
+  return doc;
+}
+function vistaDoc(d) {
+  return `<div style="background:#fff;border:1px solid #ddd;border-radius:10px;padding:10px;font-size:13px">
+    <b>${esc(d.titulo)}</b>${d.antes.map(x => `<div>${esc(x)}</div>`).join('')}
+    ${d.filas.length ? `<div class="desliza"><table class="tabla" style="margin:6px 0"><tr><th>#</th>${d.cols.map(c => `<th>${c}</th>`).join('')}</tr>
+    ${d.filas.map((f, i) => `<tr><td>${i + 1}</td>${f.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</table></div>` : ''}
+    ${d.total ? `<b>${esc(d.total)}</b>` : ''}${d.despues.map(x => `<div class="nota">${esc(x)}</div>`).join('')}</div>`;
+}
+async function cargarJsPDF() {
+  const js = src => new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = mal; document.head.appendChild(s); });
+  if (!window.jspdf) await js('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  if (!window.jspdf.jsPDF.API.autoTable) await js('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+  return window.jspdf.jsPDF;
+}
+// d: {titulo, antes[], cols[], filas[][], total, despues[], extra: [{cols, filas}] , pie: [[etiqueta, valor]]}
+async function pdfDoc(d) {
+  const JsPDF = await cargarJsPDF(), pdf = new JsPDF({unit: 'mm', format: 'letter'});
+  const W = pdf.internal.pageSize.getWidth();
+  pdf.setFont('helvetica', 'bold'); pdf.setFontSize(9); pdf.text('COLOMBIAN WOODS PREMIUM S.A.', W / 2, 12, {align: 'center'});
+  pdf.setFontSize(13); pdf.text(pdf.splitTextToSize(d.titulo, W - 28), W / 2, 19, {align: 'center'});
+  let y = 27; pdf.setFont('helvetica', 'normal'); pdf.setFontSize(10);
+  d.antes.forEach(x => { pdf.text(pdf.splitTextToSize(x, W - 28), 14, y); y += 5; });
+  const tabla = (cols, filas, foot) => {
+    if (!filas.length) return;
+    pdf.autoTable({startY: y + 2, head: [cols], body: filas, foot: foot ? [foot] : undefined, theme: 'grid', margin: {left: 14, right: 14},
+      styles: {fontSize: 9, cellPadding: 1.6, textColor: 20, lineColor: 80, lineWidth: 0.2, halign: 'center'},
+      headStyles: {fillColor: 255, textColor: 0, fontStyle: 'bold'}, footStyles: {fillColor: 255, textColor: 0, fontStyle: 'bold'}});
+    y = pdf.lastAutoTable.finalY + 4;
+  };
+  if (d.filas.length) tabla(['#', ...d.cols], d.filas.map((f, i) => [i + 1, ...f]));
+  (d.extra || []).forEach(t => tabla(t.cols, t.filas, t.foot));
+  pdf.setFontSize(10);
+  if (d.total) { pdf.setFont('helvetica', 'bold'); pdf.text(d.total, 14, y + 1); y += 7; pdf.setFont('helvetica', 'normal'); }
+  (d.pie || []).forEach(([k, v]) => { pdf.rect(14, y - 4, 60, 8); pdf.rect(74, y - 4, 50, 8); pdf.setFont('helvetica', 'bold'); pdf.text(k, 16, y + 1); pdf.setFont('helvetica', 'normal'); pdf.text(v || '', 122, y + 1, {align: 'right'}); y += 8; });
+  if (d.pie) y += 3;
+  d.despues.forEach(x => { pdf.text(pdf.splitTextToSize(x, W - 28), 14, y); y += 5; });
+  pdf.setFontSize(7.5); pdf.setTextColor(110);
+  pdf.text(`Generado por ${PERFIL?.nombre || ''} · ${new Date().toLocaleString('es-CO')}`, 14, pdf.internal.pageSize.getHeight() - 8);
+  return pdf;
+}
+async function compartirPDF(d, nombre) {
+  const pdf = await pdfDoc(d);
+  nombre = (nombre || d.titulo).replace(/[^\wáéíóúñÁÉÍÓÚÑ.\- ]+/g, '').trim().slice(0, 60) + '.pdf';
+  const archivo = new File([pdf.output('blob')], nombre, {type: 'application/pdf'});
+  if (navigator.canShare && navigator.canShare({files: [archivo]})) {
+    try { await navigator.share({files: [archivo], title: d.titulo}); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  pdf.save(nombre); toast('PDF descargado: adjúntelo en el grupo de WhatsApp');
+}
+// Comparte un texto como PDF en tabla (reemplaza el envío de texto plano)
+const compartir = texto => compartirPDF(docDeTexto(texto));
+
 const firma = () => `\n— ${PERFIL.nombre}, ${new Date().toLocaleString('es-CO', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'})}`;
 
 /* ---------- datos maestros (en memoria) ---------- */
@@ -397,7 +478,7 @@ async function vRecibidasHoy(t) {
     <button class="boton sec chico" data-acc="reimprimir" data-i="${i}">🖨️</button></li>`).join('') || '<li>Sin estibas hoy</li>'}</ul>`;
 }
 ACC.resumenHoy = () => { const d = CACHE.hoy;
-  whatsapp(`*CWP – Madera recibida hoy ${fecha(new Date())}*\n` + d.map(x => `${x.codigo} · ${x.especie.nombre} ${x.espesor_pulg}" × ${x.largo_pies}' · ${num(x.pies_humedos)} pies · ${x.proveedor.nombre}`).join('\n') +
+  compartir(`*CWP – Madera recibida hoy ${fecha(new Date())}*\n` + d.map(x => `${x.codigo} · ${x.especie.nombre} ${x.espesor_pulg}" × ${x.largo_pies}' · ${num(x.pies_humedos)} pies · ${x.proveedor.nombre}`).join('\n') +
   `\n*Total: ${d.length} estibas · ${num(d.reduce((s, x) => s + Number(x.pies_humedos), 0))} pies*` + firma()); };
 ACC.reimprimir = el => { const x = CACHE.hoy[el.dataset.i];
   imprimirEtiqueta({codigo: x.codigo, especie: x.especie.nombre, espesor: x.espesor_pulg, largo: x.largo_pies, tablas: x.num_tablas, pies: x.pies_humedos, proveedor: x.proveedor.nombre, fecha: x.fecha_recepcion}); };
@@ -459,7 +540,7 @@ async function mostrarRemision(id) {
   abrirModal(`<h3>Remisión ${r.consecutivo} – CWP → Macondo</h3><p>${fechaHora(r.fecha_despacho)} · ${est.length} estibas · <b>${num(total)} pies</b></p>
     <div class="desliza"><table class="tabla"><tr><th>Código</th><th>Especie</th><th>Esp.</th><th>Largo</th><th>Pies</th></tr>
     ${est.map(e => `<tr><td>${esc(e.codigo)}</td><td>${esc(e.especie.nombre)}</td><td>${num(e.espesor_pulg, 2)}"</td><td>${num(e.largo_pies, 1)}'</td><td>${num(e.pies_humedos)}</td></tr>`).join('')}</table></div>
-    <button class="boton verde" data-acc="whatsRemision">Enviar a Macondo por WhatsApp</button>
+    <button class="boton verde" data-acc="whatsRemision">Compartir PDF</button>
     <button class="boton sec" data-acc="imprimirRemision">🖨️ Imprimir (opcional)</button>
     <button class="boton sec" data-acc="cerrar">Cerrar</button>`);
 }
@@ -474,7 +555,7 @@ ACC.imprimirRemision = () => {
 };
 ACC.whatsRemision = () => {
   const {r, est, total} = CACHE.remision;
-  whatsapp(`*CWP – Remisión ${r.consecutivo} a Macondo*\n${fechaHora(r.fecha_despacho)}\nEntregó: ${r.conductor || ''}\n` +
+  compartir(`*CWP – Remisión ${r.consecutivo} a Macondo*\n${fechaHora(r.fecha_despacho)}\nEntregó: ${r.conductor || ''}\n` +
     est.map(e => `${e.codigo} · ${e.especie.nombre} ${e.espesor_pulg}" × ${e.largo_pies}' · ${num(e.pies_humedos)} pies`).join('\n') +
     `\n*Total: ${est.length} estibas · ${num(total)} pies*\nFavor confirmar recibido respondiendo este mensaje.`);
 };
@@ -524,7 +605,7 @@ async function verLiquidacion(consec) {
     ${l.estado === 'ENVIADA' ? `<button class="boton verde" data-acc="autorizarLiq" data-id="${l.liquidacion_id}">El proveedor autorizó</button>` : ''}
     ${l.estado === 'AUTORIZADA' ? `<label>Comprobante de pago</label><input id="lqComp"><button class="boton verde" data-acc="pagarLiq" data-id="${l.liquidacion_id}">Registrar pago</button>` : ''}
     ${l.estado === 'PAGADA' ? `<div class="aviso verde">Pagada el ${fecha(l.fecha_pago)} · Comprobante ${esc(l.comprobante_pago)}</div>` : ''}
-    <button class="boton" data-acc="whatsLiq">Compartir por WhatsApp</button><button class="boton sec" data-acc="imprimirLiq">🖨️ Imprimir</button>
+    <button class="boton" data-acc="whatsLiq">Compartir PDF</button><button class="boton sec" data-acc="imprimirLiq">🖨️ Imprimir</button>
     <button class="boton sec" data-acc="cerrar">Cerrar</button>`);
 }
 ACC.autorizarLiq = btn => conBoton(btn, async () => { await rpc('fn_autorizar_liquidacion', {p_liq: Number(btn.dataset.id)}); toast('Autorizada: las estibas quedan listas para Macondo'); verLiquidacion(CACHE.liq.l.consecutivo); });
@@ -536,7 +617,20 @@ const textoLiq = () => { const {d, l} = CACHE.liq, h = d[0] || {};
   return `*CWP – Liquidación ${l.consecutivo}*\nProveedor: ${h.proveedor}\nFecha: ${fecha(l.fecha)}\n` +
     d.map(x => `${x.codigo} · ${x.especie} ${x.espesor_pulg}" × ${x.largo_pies}' · ${num(x.pies_humedos)} pies × ${pesos(x.precio_pie)} = ${pesos(x.valor_compra)}`).join('\n') +
     `\nBruto: ${pesos(h.valor_bruto)}\nDescuentos: ${pesos(h.descuentos)}\n*Neto: ${pesos(h.valor_neto)}*\nFavor confirmar si está de acuerdo.`; };
-ACC.whatsLiq = () => whatsapp(textoLiq());
+ACC.whatsLiq = btn => conBoton(btn, async () => {
+  const {d, l} = CACHE.liq, h = d[0] || {};
+  const cat = {};
+  d.forEach(x => { const nom = `${new Set(d.map(z => z.especie)).size > 1 ? x.especie + ' ' : ''}${Number(x.largo_pies) >= 7 ? 'Larga' : 'Corta'} ${Number(x.espesor_pulg) <= 1 ? '1"' : '1,5" a 2,5"'}${x.precio_fuente === 'NEGOCIADO' ? ' (negociado)' : ''}`;
+    const k = nom + '|' + x.precio_pie; cat[k] = cat[k] || [nom, 0, Number(x.precio_pie), 0]; cat[k][1] += Number(x.pies_humedos); cat[k][3] += Number(x.valor_compra); });
+  const pies = d.reduce((a, x) => a + Number(x.pies_humedos), 0);
+  await compartirPDF({titulo: `COMPRA DE MADERA EN TABLAS · Liquidación N.º ${l.consecutivo}`,
+    antes: [`Proveedor: ${h.proveedor || ''}`, `Estado: HÚMEDA · ${[...new Set(d.map(x => x.especie))].join(' y ')}`, `Fecha: ${fecha(l.fecha)}`],
+    cols: ['Código', 'Pies', 'Largo', 'Esp.', 'Tablas', '$/pie', 'Valor'],
+    filas: d.map(x => [x.codigo, num(x.pies_humedos), num(x.largo_pies, Number(x.largo_pies) % 1 ? 1 : 0), num(x.espesor_pulg, 1), x.num_tablas ?? '', pesos(x.precio_pie), pesos(x.valor_compra)]),
+    extra: [{cols: ['Grupo', 'Pies', 'Precio', 'Total'], filas: Object.values(cat).map(c => [c[0], num(c[1]), pesos(c[2]), pesos(c[3])]), foot: ['Total', num(pies), '', pesos(h.valor_bruto)]}],
+    total: '', pie: [['Descuento flete', ''], ['Descuento coteros', ''], ['SALDO A PAGAR', '']],
+    despues: ['Descuentos y saldo los diligencia Tesorería.', 'Favor confirmar si está de acuerdo.']}, `Liquidacion ${l.consecutivo} ${h.proveedor || ''}`);
+});
 ACC.imprimirLiq = async () => {
   const {d, l} = CACHE.liq, h = d[0] || {};
   const fe = await q(sb.from('estiba').select('fecha_recepcion').eq('liquidacion_id', l.liquidacion_id));
