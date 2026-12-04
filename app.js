@@ -718,7 +718,8 @@ async function vProduccion(sub = 'plan') {
       ${it.length ? `<table class="tabla" style="margin-top:8px;width:100%;min-width:0;table-layout:fixed;font-size:13px"><tr><th style="width:40%">Cliente</th><th>Producto</th><th class="derecha" style="width:56px">Cant.</th></tr>${it.map(x => `<tr><td style="white-space:normal;word-break:break-word">${esc(x.cliente)}</td><td style="white-space:normal;word-break:break-word">${esc(x.producto)}</td><td class="derecha">${num(x.cantidad)}</td></tr>`).join('')}</table>`
         : `<p class="nota">${esc(o.cliente || '')} · ${esc(o.referencia || '')} · ${num(o.cantidad)} und</p>`}
       <p class="nota" style="margin-top:8px"><b>Madera entregada:</b> ${Object.entries(g).map(([k, v]) => `${k}: ${v.n} estibas · ${num(v.p)} pies`).join(' | ') || 'todavía nada'}</p>
-      <button class="boton sec chico" style="margin-top:6px" data-acc="cerrarOP" data-op="${esc(o.op)}">Cerrar OP</button></div>`; }).join('') || '<p class="nota">No hay OP abiertas.</p>'}`;
+      <div style="display:flex;gap:8px;margin-top:6px"><button class="boton sec chico" data-acc="cerrarOP" data-op="${esc(o.op)}">Cerrar OP</button>
+      ${sx.length ? '' : `<button class="boton sec chico" style="color:#b3261e;border-color:#b3261e" data-acc="eliminarOP" data-op="${esc(o.op)}">Eliminar OP</button>`}</div></div>`; }).join('') || '<p class="nota">No hay OP abiertas.</p>'}`;
     return;
   }
   const sols = await q(sb.from('solicitud_madera').select('*,especie(nombre)').eq('estado', 'ABIERTA').order('fecha', {ascending: false}));
@@ -741,6 +742,10 @@ ACC.pedirMadera = btn => conBoton(btn, async () => {
   vProduccion('pedir'); avisoGrupo('Solicitud enviada a Bodega 9', txt);
 });
 ACC.anularSol = btn => conBoton(btn, async () => { await q(sb.from('solicitud_madera').update({estado: 'ANULADA'}).eq('solicitud_id', Number(btn.dataset.id))); toast('Solicitud anulada'); vProduccion('pedir'); });
+ACC.eliminarOP = btn => conBoton(btn, async () => {
+  if (!confirm('¿Eliminar la OP ' + btn.dataset.op + ' y sus productos? No se puede deshacer.')) return;
+  await rpc('fn_eliminar_op', {p_op: btn.dataset.op}); toast('OP eliminada'); vProduccion('plan');
+});
 ACC.cerrarOP = btn => conBoton(btn, async () => { if (!confirm('¿Cerrar la OP ' + btn.dataset.op + '?')) return; await q(sb.from('orden_produccion').update({estado: 'CERRADA'}).eq('op', btn.dataset.op)); toast('OP cerrada'); vProduccion('plan'); });
 const filaItem = () => `<div class="tarjeta itemF" style="padding:10px;margin:8px 0"><label>Cliente</label><select class="itCli">${CLIENTES.map(c => `<option>${c}</option>`).join('')}</select>
   <div class="fila"><div style="flex:2"><label>Producto</label><input class="itProd"></div><div><label>Cantidad</label><input class="itCant" inputmode="numeric"></div></div></div>`;
@@ -1096,3 +1101,18 @@ if (!C.SUPABASE_URL || C.SUPABASE_URL.startsWith('PEGAR')) {
   iniciar();
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+/* Si hay una versión nueva publicada, recarga sola (evita pantallas viejas en caché) */
+(function revisarVersion() {
+  const actual = (document.querySelector('script[src*="app.js"]')?.src.match(/v=(\d+)/) || [])[1];
+  if (!actual || location.protocol === 'file:') return;
+  const revisar = () => fetch(location.pathname + '?nc=' + Date.now(), {cache: 'no-store'}).then(r => r.text()).then(h => {
+    const nueva = (h.match(/app\.js\?v=(\d+)/) || [])[1];
+    if (nueva && nueva !== actual) {
+      let n = 0; try { n = Number(sessionStorage.getItem('recarga_' + nueva) || 0); sessionStorage.setItem('recarga_' + nueva, n + 1); } catch (e) {}
+      if (n < 2) location.replace(location.pathname + '?v=' + nueva + location.hash);
+    }
+  }).catch(() => {});
+  revisar(); setInterval(revisar, 10 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) revisar(); });
+})();
