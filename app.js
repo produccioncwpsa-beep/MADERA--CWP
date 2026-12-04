@@ -563,11 +563,11 @@ ACC.imprimirLiq = async () => {
   const css = `@page{size:letter;margin:10mm}body{margin:0;font-size:11px}
     .enc{text-align:center;font-weight:bold;line-height:1.5;margin-bottom:10px}.enc div:first-child{font-size:15px}
     .cols{display:flex;gap:14px;align-items:flex-start}.izq{flex:0 0 46%}.der{flex:1}
-    td,th{border:1px solid #444;padding:2px 5px;font-size:10.5px;text-align:center}th{background:#92d050}
+    td,th{border:1px solid #444;padding:2px 5px;font-size:10.5px;text-align:center}th{font-weight:bold}
     .tit{border:2px solid #000;text-align:center;font-weight:bold;padding:5px;font-size:11px}
-    .r{text-align:right}.tot td{font-weight:bold}.cat td:first-child{background:#92d050;font-weight:bold;text-align:left}
-    .saldo td{background:#ffff00;font-weight:bold;font-size:12px}.prom td{border:none;text-align:left;font-weight:bold}
-    .alt td{background:#ebf1de}table{margin-bottom:10px}`;
+    .r{text-align:right}.tot td{font-weight:bold}.cat td:first-child{font-weight:bold;text-align:left}
+    .saldo td{font-weight:bold;font-size:12px}.blanco td{height:22px}.blanco td:last-child{width:45%}.prom td{border:none;text-align:left;font-weight:bold}
+    table{margin-bottom:10px}`;
   const cuerpo = `<div class="enc"><div>COMPRA DE MADERA EN TABLAS</div><div>PROVEEDOR : ${esc(h.proveedor || '')}</div>
     <div>ESTADO : HÚMEDA · ${esc(esp)}</div><div>FECHA : ${f1 === f2 ? f1 : f1 + ' al ' + f2} · LIQUIDACIÓN N.º ${l.consecutivo}</div></div>
     <div class="cols"><div class="izq"><div class="tit">COMPRA Y CODIFICACIÓN DE MADERA</div>
@@ -576,15 +576,15 @@ ACC.imprimirLiq = async () => {
     <tr class="tot"><td></td><td>TOTAL</td><td>${num(pies)}</td><td></td><td></td><td>${num(d.reduce((a, x) => a + Number(x.num_tablas || 0), 0))}</td></tr></table></div>
     <div class="der"><div class="tit">RESUMEN</div>
     <table><tr><th>Largo</th><th>Esp</th><th>FT</th></tr>
-    ${filasRes.map(([k, v], i) => { const [la, e] = k.split('|'); return `<tr class="${Math.floor(la) % 2 ? 'alt' : ''}"><td>${n2(la)}</td><td>${num(e, 1)}</td><td class="r">${num(v)}</td></tr>`; }).join('')}
+    ${filasRes.map(([k, v], i) => { const [la, e] = k.split('|'); return `<tr><td>${n2(la)}</td><td>${num(e, 1)}</td><td class="r">${num(v)}</td></tr>`; }).join('')}
     <tr class="tot"><td colspan="2">TOTAL</td><td class="r">${num(pies)}</td></tr></table>
     <table class="cat"><tr><th></th><th>Pies</th><th>Precio</th><th>Total</th></tr>
     ${cats.map(c => `<tr><td>${c.nom}</td><td class="r">${num(c.pies)}</td><td class="r">${m(c.precio)}</td><td class="r">${m(c.total)}</td></tr>`).join('')}
     <tr class="tot"><td>Total</td><td class="r">${num(pies)}</td><td></td><td class="r">${m(h.valor_bruto)}</td></tr></table>
     <table class="prom"><tr><td>PROMEDIO CORTA</td><td>${pct(pies - piesLarga)}</td></tr><tr><td>PROMEDIO LARGA</td><td>${pct(piesLarga)}</td></tr>
     <tr><td>PROMEDIO COMPRA</td><td>${m(pies ? Math.round(h.valor_bruto / pies) : 0)}</td></tr></table>
-    <table class="cat"><tr><td>DESCUENTOS (flete, otros)</td><td class="r">${m(h.descuentos)}</td></tr>
-    <tr class="saldo"><td>SALDO A PAGAR</td><td class="r">${m(h.valor_neto)}</td></tr></table>
+    <table class="cat blanco"><tr><td>DESCUENTO FLETE</td><td></td></tr><tr><td>DESCUENTO COTEROS</td><td></td></tr>
+    <tr class="saldo"><td>SALDO A PAGAR</td><td></td></tr></table><p style="font-size:9.5px">Descuentos y saldo los diligencia Tesorería.</p>
     <p style="font-size:10px">Estado: ${esc(l.estado)}${l.fecha_pago ? ' · Pagada ' + fecha(l.fecha_pago) + ' · Comp. ' + esc(l.comprobante_pago || '') : ''}</p></div></div>`;
   imprimir(`Liquidación ${l.consecutivo} ${h.proveedor || ''}`, cuerpo, css);
 };
