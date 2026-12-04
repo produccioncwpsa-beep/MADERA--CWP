@@ -551,7 +551,7 @@ ACC.imprimirLiq = async () => {
   const cat = {};
   d.forEach(x => {
     const larga = Number(x.largo_pies) >= 7, uno = Number(x.espesor_pulg) <= 1;
-    const nom = `${larga ? 'Larga' : 'Corta'} ${uno ? '1"' : '1,5" a 2,5"'}${x.precio_fuente === 'NEGOCIADO' ? ' (negociado)' : ''}`;
+    const nom = `${new Set(d.map(z => z.especie)).size > 1 ? x.especie + ' ' : ''}${larga ? 'Larga' : 'Corta'} ${uno ? '1"' : '1,5" a 2,5"'}${x.precio_fuente === 'NEGOCIADO' ? ' (negociado)' : ''}`;
     const k = nom + '|' + x.precio_pie;
     cat[k] = cat[k] || {nom, precio: Number(x.precio_pie), pies: 0, total: 0, larga, uno};
     cat[k].pies += Number(x.pies_humedos); cat[k].total += Number(x.valor_compra);
