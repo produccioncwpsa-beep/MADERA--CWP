@@ -821,13 +821,7 @@ ACC.registrarSalida = btn => conBoton(btn, async () => {
   if (!op) return toast('Escoja la OP', 'alerta');
   if (!sel.length) return toast('Seleccione las estibas que entrega', 'alerta');
   const total = sel.reduce((a, x) => a + Number(x.dataset.pies), 0);
-  const sol = await q(sb.from('solicitud_madera').insert({op, especie_id: m.especieId(opcionVal('slEsp')), espesor_pulg: Number(opcionVal('slEspesor')),
-    largo_pies: lar === 'Todos' ? null : Number(lar), pies_solicitados: total, solicitado_por: PERFIL.usuario_id}).select('solicitud_id').single());
-  const alertas = [];
-  for (const c of sel) {
-    const r = await rpc('fn_entregar_estiba', {p_solicitud: sol.solicitud_id, p_codigo: c.value, p_pies: null, p_usuario: PERFIL.usuario_id, p_obs: null, p_fecha: fechaVal('slFecha')});
-    if (r.includes('ALERTA')) alertas.push(`${c.value}: ${r.replace('Entregada. ', '')}`);
-  }
+  const alertas = await rpc('fn_salida_produccion', {p_op: op, p_codigos: sel.map(c => c.value), p_fecha: fechaVal('slFecha')}) || [];
   const txt = `*Salida de madera a producción*\nOP ${op} · ${opcionVal('slEsp')} ${opcionVal('slEspesor')}"\n` +
     sel.map(c => `${c.value} · ${num(c.dataset.pies)} pies`).join('\n') + `\n*Total: ${sel.length} estibas · ${num(total)} pies*` +
     (alertas.length ? `\n⚠️ No se entregó la más vieja en ${alertas.length} caso(s)` : '') + firma();
