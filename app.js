@@ -193,8 +193,9 @@ function vistaDoc(d) {
   return `<div style="background:#fff;border:1px solid #ddd;border-radius:10px;padding:10px;font-size:13px">
     <b>${esc(d.titulo)}</b>${d.antes.map(x => `<div>${esc(x)}</div>`).join('')}
     ${d.filas.length ? `<div class="desliza"><table class="tabla" style="margin:6px 0"><tr><th>#</th>${d.cols.map(c => `<th>${c}</th>`).join('')}</tr>
-    ${d.filas.map((f, i) => `<tr><td>${i + 1}</td>${f.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</table></div>` : ''}
-    ${d.total ? `<b>${esc(d.total)}</b>` : ''}${d.despues.map(x => `<div class="nota">${esc(x)}</div>`).join('')}</div>`;
+    ${d.filas.map((f, i) => `<tr><td>${i + 1}</td>${f.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}
+    <tr style="font-weight:bold"><td>TOTAL</td>${totalesDoc(d.cols, d.filas).map(v => `<td>${esc(v)}</td>`).join('')}</tr></table></div>` : ''}
+    ${d.total && !d.filas.length ? `<b>${esc(d.total)}</b>` : ''}${d.despues.map(x => `<div class="nota">${esc(x)}</div>`).join('')}</div>`;
 }
 async function cargarJsPDF() {
   const js = src => new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = mal; document.head.appendChild(s); });
@@ -203,6 +204,13 @@ async function cargarJsPDF() {
   return window.jspdf.jsPDF;
 }
 // d: {titulo, antes[], cols[], filas[][], total, despues[], extra: [{cols, filas}] , pie: [[etiqueta, valor]]}
+// Fila de totales: cuenta de estibas y suma de Pies, Tablas y Valor
+function totalesDoc(cols, filas) {
+  const n = v => Number(String(v).replace(/[$.\s]/g, '').replace(',', '.')) || 0;
+  return cols.map((c, i) => c === 'Código' ? `${filas.length} estibas`
+    : ['Pies', 'Tablas'].includes(c) ? num(filas.reduce((a, f) => a + n(f[i]), 0))
+    : c === 'Valor' ? pesos(filas.reduce((a, f) => a + n(f[i]), 0)) : '');
+}
 async function pdfDoc(d) {
   const JsPDF = await cargarJsPDF(), pdf = new JsPDF({unit: 'mm', format: 'letter'});
   const W = pdf.internal.pageSize.getWidth();
@@ -217,10 +225,10 @@ async function pdfDoc(d) {
       headStyles: {fillColor: 255, textColor: 0, fontStyle: 'bold'}, footStyles: {fillColor: 255, textColor: 0, fontStyle: 'bold'}});
     y = pdf.lastAutoTable.finalY + 4;
   };
-  if (d.filas.length) tabla(['#', ...d.cols], d.filas.map((f, i) => [i + 1, ...f]));
+  if (d.filas.length) tabla(['#', ...d.cols], d.filas.map((f, i) => [i + 1, ...f]), ['TOTAL', ...totalesDoc(d.cols, d.filas)]);
   (d.extra || []).forEach(t => tabla(t.cols, t.filas, t.foot));
   pdf.setFontSize(10);
-  if (d.total) { pdf.setFont('helvetica', 'bold'); pdf.text(d.total, 14, y + 1); y += 7; pdf.setFont('helvetica', 'normal'); }
+  if (d.total && !d.filas.length) { pdf.setFont('helvetica', 'bold'); pdf.text(d.total, 14, y + 1); y += 7; pdf.setFont('helvetica', 'normal'); }
   (d.pie || []).forEach(([k, v]) => { pdf.rect(14, y - 4, 60, 8); pdf.rect(74, y - 4, 50, 8); pdf.setFont('helvetica', 'bold'); pdf.text(k, 16, y + 1); pdf.setFont('helvetica', 'normal'); pdf.text(v || '', 122, y + 1, {align: 'right'}); y += 8; });
   if (d.pie) y += 3;
   d.despues.forEach(x => { pdf.text(pdf.splitTextToSize(x, W - 28), 14, y); y += 5; });
