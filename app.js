@@ -604,8 +604,8 @@ async function verLiquidacion(consec) {
   CACHE.liq = {d, l};
   const h = d[0] || {};
   abrirModal(`<h3>Liquidación ${consec} · ${esc(h.proveedor || '')}</h3><p><span class="chip ${{ENVIADA: 'AMARILLO', AUTORIZADA: 'VERDE', PAGADA: 'gris', RECHAZADA: 'ROJO'}[l.estado]}">${esc(l.estado)}</span></p>
-    <div class="desliza"><table class="tabla"><tr><th>Código</th><th>Especie</th><th>Esp.</th><th>Largo</th><th>Pies</th><th>$/pie</th><th>Valor</th></tr>
-    ${d.map(x => `<tr><td>${esc(x.codigo)}</td><td>${esc(x.especie)}</td><td>${num(x.espesor_pulg, 2)}"</td><td>${num(x.largo_pies, 1)}'</td><td>${num(x.pies_humedos)}</td>
+    <div class="desliza"><table class="tabla"><tr><th>Código</th><th>Especie</th><th>Esp.</th><th>Largo</th><th>Tablas</th><th>Pies</th><th>$/pie</th><th>Valor</th></tr>
+    ${d.map(x => `<tr><td>${PERFIL.rol === 'ADMIN' ? `<a href="#/traza//${esc(x.codigo)}" title="Corregir">✏️ ${esc(x.codigo)}</a>` : esc(x.codigo)}</td><td>${esc(x.especie)}</td><td>${num(x.espesor_pulg, 2)}"</td><td>${num(x.largo_pies, 1)}'</td><td>${x.num_tablas ?? ''}</td><td>${num(x.pies_humedos)}</td>
     <td>${pesos(x.precio_pie)}${x.precio_fuente === 'NEGOCIADO' ? ' *' : ''}</td><td>${pesos(x.valor_compra)}</td></tr>`).join('')}</table></div>
     <div class="cifras" style="margin-top:10px"><div class="cifra"><b>${pesos(h.valor_bruto)}</b><span>Valor bruto</span></div>
     <div class="cifra"><b>${pesos(h.descuentos)}</b><span>Descuentos</span></div><div class="cifra"><b>${pesos(h.valor_neto)}</b><span>Neto a pagar</span></div></div>
@@ -1056,15 +1056,39 @@ async function vTraza(sub, codigo) {
 }
 ACC.escTraza = async () => { const c = await escanear(); if (c) { document.getElementById('tzCod').value = c; buscarTraza(c); } };
 ACC.buscarTraza = () => buscarTraza(val('tzCod').toUpperCase());
+ACC.corregirEstiba = () => {
+  const e = CACHE.estibaEdit;
+  abrirModal(`<h3>Corregir ${esc(e.codigo)}</h3>
+    <div class="fila"><div><label>Tablas</label><input id="ceTab" inputmode="numeric" value="${e.num_tablas}"></div><div><label>Pies</label><input id="cePies" inputmode="decimal" value="${Number(e.pies_humedos)}"></div></div>
+    <div class="fila"><div><label>Espesor (")</label><input id="ceEsp" inputmode="decimal" value="${Number(e.espesor_pulg)}"></div><div><label>Largo (')</label><input id="ceLar" inputmode="decimal" value="${Number(e.largo_pies)}"></div></div>
+    <label>Precio por pie</label><input id="cePre" inputmode="numeric" value="${Number(e.precio_pie)}">
+    <label>Motivo de la corrección</label><input id="ceMot" placeholder="Ej.: se digitaron 115 tablas, son 31">
+    <p class="nota">Si la liquidación ya está autorizada o pagada, solo se pueden corregir tablas, espesor y largo. Todo cambio queda registrado.</p>
+    <button class="boton" data-acc="guardarCorreccion">Guardar corrección</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+};
+ACC.guardarCorreccion = btn => conBoton(btn, async () => {
+  const n = id => { const v = val(id).replace(/\./g, '').replace(',', '.'); return v === '' ? null : Number(v); };
+  const d = id => { const v = val(id).replace(',', '.'); return v === '' ? null : Number(v); };
+  if (!val('ceMot')) return toast('Escriba el motivo de la corrección', 'alerta');
+  const r = await rpc('fn_corregir_estiba', {p_codigo: CACHE.estibaEdit.codigo, p_tablas: n('ceTab'), p_pies: d('cePies'), p_espesor: d('ceEsp'),
+    p_largo: d('ceLar'), p_precio: n('cePre'), p_motivo: val('ceMot')});
+  cerrarModal(); toast(r); buscarTraza(CACHE.estibaEdit.codigo);
+});
 async function buscarTraza(c) {
   const d = await q(sb.from('v_trazabilidad').select('*').eq('codigo', c));
   const box = document.getElementById('tzRes');
   if (!d.length) { box.innerHTML = '<div class="aviso rojo">No existe una estiba con ese código.</div>'; return; }
   const x = d[0];
-  const mv = await q(sb.from('estiba').select('estiba_id').eq('codigo', c).single())
-    .then(e => q(sb.from('movimiento_b9').select('fecha,tipo,pies,op,cumple_fifo').eq('estiba_id', e.estiba_id).order('fecha')));
+  const est = await q(sb.from('estiba').select('estiba_id,codigo,num_tablas,pies_humedos,espesor_pulg,largo_pies,precio_pie').eq('codigo', c).single());
+  CACHE.estibaEdit = est;
+  const mv = await q(sb.from('movimiento_b9').select('fecha,tipo,pies,op,cumple_fifo').eq('estiba_id', est.estiba_id).order('fecha'));
+  let cor = [];
+  try { cor = await q(sb.from('correccion_estiba').select('fecha,campo,antes,despues,motivo').eq('estiba_id', est.estiba_id).order('fecha', {ascending: false})); } catch (e) {}
   const paso = (t, v) => v ? `<li><div class="crece"><b>${t}</b><br><span class="nota">${v}</span></div></li>` : '';
-  box.innerHTML = `<div class="tarjeta"><div class="codigo">${esc(x.codigo)}</div><p style="text-align:center">${esc(x.especie)} · ${esc(x.proveedor)} · <b>${esc(ESTADOS[x.estado] || x.estado)}</b></p></div>
+  box.innerHTML = `<div class="tarjeta"><div class="codigo">${esc(x.codigo)}</div><p style="text-align:center">${esc(x.especie)} · ${esc(x.proveedor)} · <b>${esc(ESTADOS[x.estado] || x.estado)}</b></p>
+    <p style="text-align:center" class="nota">${num(est.espesor_pulg, 2)}" × ${num(est.largo_pies, 1)}' · ${num(est.num_tablas)} tablas · ${num(est.pies_humedos)} pies · ${pesos(est.precio_pie)}/pie</p>
+    ${PERFIL.rol === 'ADMIN' ? '<button class="boton sec" data-acc="corregirEstiba">✏️ Corregir datos</button>' : ''}</div>
+    ${cor.length ? `<h3>Correcciones</h3><ul class="lista">${cor.map(k => `<li><div class="crece"><b>${esc(k.campo)}</b>: ${esc(k.antes)} → ${esc(k.despues)}<br><span class="nota">${fechaHora(k.fecha)} · ${esc(k.motivo)}</span></div></li>`).join('')}</ul>` : ''}
     <ul class="lista">${paso('Recibida en CWP', `${fechaHora(x.fecha_recepcion)} · ${num(x.pies_humedos)} pies húmedos`)}
     ${paso('Liquidación', x.liquidacion ? `N.º ${x.liquidacion} · ${x.estado_liquidacion}` : '')}
     ${paso('Remisión a Macondo', x.remision_macondo ? `N.º ${x.remision_macondo} · recibida ${fechaHora(x.recibido_macondo)}` : '')}
