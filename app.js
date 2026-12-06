@@ -855,25 +855,26 @@ ACC.guardarNovedad = btn => conBoton(btn, async () => {
    PRODUCCIÓN
    ===================================================================== */
 async function vProduccion(sub = 'plan') {
-  const t = pestanas([['plan', 'Plan / OP']], 'plan', 'produccion');
-  if (sub === 'pedir') sub = 'plan';
-  const m = await maestros();
-  const ops = await q(sb.from('orden_produccion').select('*').in('estado', ['PLANEADA', 'EN_PROCESO']).order('fecha_programada'));
-  if (sub === 'plan') {
+  if (sub !== 'cerradas') sub = 'plan';
+  const t = pestanas([['plan', 'OP abiertas'], ['cerradas', 'OP cerradas']], sub, 'produccion');
+  const cerr = sub === 'cerradas';
+  const ops = await q(sb.from('orden_produccion').select('*').in('estado', cerr ? ['CERRADA'] : ['PLANEADA', 'EN_PROCESO'])
+    .order('fecha_programada', {ascending: !cerr}).limit(cerr ? 100 : 1000));
+  {
     const ids = ops.map(o => o.op);
     const items = ids.length ? await q(sb.from('op_item').select('*').in('op', ids).order('item_id')) : [];
     const sal = ids.length ? await q(sb.from('movimiento_b9').select('op,pies,estiba!movimiento_b9_estiba_id_fkey(espesor_pulg,especie(nombre))').eq('tipo', 'SALIDA_OP').in('op', ids)) : [];
-    $app.innerHTML = t + `<button class="boton" data-acc="nuevaOP">+ Nueva OP</button><h3>OP abiertas</h3>${ops.map(o => {
+    $app.innerHTML = t + (cerr ? '<h3>Últimas OP cerradas</h3>' : '<button class="boton" data-acc="nuevaOP">+ Nueva OP</button><h3>OP abiertas</h3>') + `${ops.map(o => {
       const it = items.filter(x => x.op === o.op), sx = sal.filter(x => x.op === o.op && x.estiba), g = {};
       sx.forEach(x => { const k = `${x.estiba.especie.nombre} ${num(x.estiba.espesor_pulg, 2)}"`; g[k] = g[k] || {n: 0, p: 0}; g[k].n++; g[k].p += Math.abs(Number(x.pies)); });
-      return `<div class="tarjeta"><b>OP ${esc(o.op)}</b> <span class="nota">· ${fecha(o.fecha_programada)} · ${o.estado === 'EN_PROCESO' ? 'En proceso' : 'Planeada'}</span>
+      return `<div class="tarjeta"><b>OP ${esc(o.op)}</b> <span class="nota">· ${fecha(o.fecha_programada)} · ${{EN_PROCESO: 'En proceso', PLANEADA: 'Planeada', CERRADA: 'Cerrada'}[o.estado] || o.estado}</span>
       ${it.length ? `<table class="tabla" style="margin-top:8px;width:100%;min-width:0;table-layout:fixed;font-size:13px"><tr><th style="width:36%">Cliente</th><th>Producto</th><th class="derecha" style="width:52px">Cant.</th><th style="width:34px"></th></tr>${it.map(x => `<tr><td style="white-space:normal;word-break:break-word">${esc(x.cliente)}</td><td style="white-space:normal;word-break:break-word">${esc(x.producto)}</td>
         <td class="derecha"><a href="javascript:void 0" data-acc="cantItem" data-id="${x.item_id}" data-op="${esc(o.op)}" data-c="${x.cantidad}" title="Cambiar cantidad">${num(x.cantidad)}</a></td>
-        <td style="text-align:center"><a href="javascript:void 0" data-acc="quitarItem" data-id="${x.item_id}" data-op="${esc(o.op)}" data-n="${it.length}" title="Quitar producto" style="color:#b3261e;font-weight:bold">✕</a></td></tr>`).join('')}</table>`
+        <td style="text-align:center">${cerr ? '' : `<a href="javascript:void 0" data-acc="quitarItem" data-id="${x.item_id}" data-op="${esc(o.op)}" data-n="${it.length}" title="Quitar producto" style="color:#b3261e;font-weight:bold">✕</a>`}</td></tr>`).join('')}</table>`
         : `<p class="nota">${esc(o.cliente || '')} · ${esc(o.referencia || '')} · ${num(o.cantidad)} und</p>`}
       <p class="nota" style="margin-top:8px"><b>Madera entregada:</b> ${Object.entries(g).map(([k, v]) => `${k}: ${v.n} estibas · ${num(v.p)} pies`).join(' | ') || 'todavía nada'}</p>
-      <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap"><button class="boton sec chico" data-acc="agregarItem" data-op="${esc(o.op)}">+ Producto</button><button class="boton sec chico" data-acc="cerrarOP" data-op="${esc(o.op)}">Cerrar OP</button>
-      ${sx.length ? '' : `<button class="boton sec chico" style="color:#b3261e;border-color:#b3261e" data-acc="eliminarOP" data-op="${esc(o.op)}">Eliminar OP</button>`}</div></div>`; }).join('') || '<p class="nota">No hay OP abiertas.</p>'}`;
+      <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap">${cerr ? `<button class="boton sec chico" data-acc="reabrirOP" data-op="${esc(o.op)}">Reabrir OP</button>` : `<button class="boton sec chico" data-acc="agregarItem" data-op="${esc(o.op)}">+ Producto</button><button class="boton sec chico" data-acc="cerrarOP" data-op="${esc(o.op)}">Cerrar OP</button>`}
+      ${sx.length || cerr ? '' : `<button class="boton sec chico" style="color:#b3261e;border-color:#b3261e" data-acc="eliminarOP" data-op="${esc(o.op)}">Eliminar OP</button>`}</div></div>`; }).join('') || `<p class="nota">No hay OP ${cerr ? 'cerradas' : 'abiertas'}.</p>`}`;
     return;
   }
   const sols = await q(sb.from('solicitud_madera').select('*,especie(nombre)').eq('estado', 'ABIERTA').order('fecha', {ascending: false}));
@@ -900,6 +901,9 @@ ACC.eliminarOP = btn => conBoton(btn, async () => {
   if (!confirm('¿Eliminar la OP ' + btn.dataset.op + ' y sus productos? No se puede deshacer.')) return;
   await rpc('fn_eliminar_op', {p_op: btn.dataset.op}); toast('OP eliminada'); vProduccion('plan');
 });
+ACC.reabrirOP = btn => conBoton(btn, async () => { if (!confirm('¿Reabrir la OP ' + btn.dataset.op + '?')) return;
+  const mv = await q(sb.from('movimiento_b9').select('movimiento_id').eq('op', btn.dataset.op).limit(1));
+  await q(sb.from('orden_produccion').update({estado: mv.length ? 'EN_PROCESO' : 'PLANEADA'}).eq('op', btn.dataset.op)); toast('OP reabierta'); vProduccion('plan'); });
 ACC.cerrarOP = btn => conBoton(btn, async () => { if (!confirm('¿Cerrar la OP ' + btn.dataset.op + '?')) return; await q(sb.from('orden_produccion').update({estado: 'CERRADA'}).eq('op', btn.dataset.op)); toast('OP cerrada'); vProduccion('plan'); });
 const filaItem = () => `<div class="tarjeta itemF" style="padding:10px;margin:8px 0"><label>Cliente</label><select class="itCli">${CLIENTES.map(c => `<option>${c}</option>`).join('')}</select>
   <div class="fila"><div style="flex:2"><label>Producto</label><input class="itProd"></div><div><label>Cantidad</label><input class="itCant" inputmode="numeric"></div></div></div>`;
