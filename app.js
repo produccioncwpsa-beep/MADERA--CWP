@@ -867,10 +867,12 @@ async function vProduccion(sub = 'plan') {
       const it = items.filter(x => x.op === o.op), sx = sal.filter(x => x.op === o.op && x.estiba), g = {};
       sx.forEach(x => { const k = `${x.estiba.especie.nombre} ${num(x.estiba.espesor_pulg, 2)}"`; g[k] = g[k] || {n: 0, p: 0}; g[k].n++; g[k].p += Math.abs(Number(x.pies)); });
       return `<div class="tarjeta"><b>OP ${esc(o.op)}</b> <span class="nota">· ${fecha(o.fecha_programada)} · ${o.estado === 'EN_PROCESO' ? 'En proceso' : 'Planeada'}</span>
-      ${it.length ? `<table class="tabla" style="margin-top:8px;width:100%;min-width:0;table-layout:fixed;font-size:13px"><tr><th style="width:40%">Cliente</th><th>Producto</th><th class="derecha" style="width:56px">Cant.</th></tr>${it.map(x => `<tr><td style="white-space:normal;word-break:break-word">${esc(x.cliente)}</td><td style="white-space:normal;word-break:break-word">${esc(x.producto)}</td><td class="derecha">${num(x.cantidad)}</td></tr>`).join('')}</table>`
+      ${it.length ? `<table class="tabla" style="margin-top:8px;width:100%;min-width:0;table-layout:fixed;font-size:13px"><tr><th style="width:36%">Cliente</th><th>Producto</th><th class="derecha" style="width:52px">Cant.</th><th style="width:34px"></th></tr>${it.map(x => `<tr><td style="white-space:normal;word-break:break-word">${esc(x.cliente)}</td><td style="white-space:normal;word-break:break-word">${esc(x.producto)}</td>
+        <td class="derecha"><a href="javascript:void 0" data-acc="cantItem" data-id="${x.item_id}" data-op="${esc(o.op)}" data-c="${x.cantidad}" title="Cambiar cantidad">${num(x.cantidad)}</a></td>
+        <td style="text-align:center"><a href="javascript:void 0" data-acc="quitarItem" data-id="${x.item_id}" data-op="${esc(o.op)}" data-n="${it.length}" title="Quitar producto" style="color:#b3261e;font-weight:bold">✕</a></td></tr>`).join('')}</table>`
         : `<p class="nota">${esc(o.cliente || '')} · ${esc(o.referencia || '')} · ${num(o.cantidad)} und</p>`}
       <p class="nota" style="margin-top:8px"><b>Madera entregada:</b> ${Object.entries(g).map(([k, v]) => `${k}: ${v.n} estibas · ${num(v.p)} pies`).join(' | ') || 'todavía nada'}</p>
-      <div style="display:flex;gap:8px;margin-top:6px"><button class="boton sec chico" data-acc="cerrarOP" data-op="${esc(o.op)}">Cerrar OP</button>
+      <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap"><button class="boton sec chico" data-acc="agregarItem" data-op="${esc(o.op)}">+ Producto</button><button class="boton sec chico" data-acc="cerrarOP" data-op="${esc(o.op)}">Cerrar OP</button>
       ${sx.length ? '' : `<button class="boton sec chico" style="color:#b3261e;border-color:#b3261e" data-acc="eliminarOP" data-op="${esc(o.op)}">Eliminar OP</button>`}</div></div>`; }).join('') || '<p class="nota">No hay OP abiertas.</p>'}`;
     return;
   }
@@ -907,6 +909,40 @@ ACC.nuevaOP = () => {
     <p class="nota">Agregue cada producto con su cliente y cantidad. La madera la carga el yalero al hacer la salida a producción.</p>
     <div id="opItems">${filaItem()}</div><button class="boton sec chico" data-acc="masItem">+ Otro producto</button>
     <button class="boton" data-acc="guardarOP">Guardar OP</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+};
+// Mantiene el resumen de la OP (cliente, referencia, cantidad) al día con sus productos
+async function resumirOP(op) {
+  const it = await q(sb.from('op_item').select('cliente,producto,cantidad').eq('op', op));
+  if (!it.length) return;
+  const cl = [...new Set(it.map(x => x.cliente))];
+  await q(sb.from('orden_produccion').update({cliente: cl.length > 1 ? 'VARIOS' : cl[0], referencia: it.map(x => x.producto).join(', ').slice(0, 200),
+    cantidad: it.reduce((a, x) => a + x.cantidad, 0)}).eq('op', op));
+}
+ACC.agregarItem = btn => {
+  CACHE.opItem = btn.dataset.op;
+  abrirModal(`<h3>Agregar productos a OP ${esc(btn.dataset.op)}</h3><div id="opItems">${filaItem()}</div>
+    <button class="boton sec chico" data-acc="masItem">+ Otro producto</button>
+    <button class="boton" data-acc="guardarItems">Guardar</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+};
+ACC.guardarItems = btn => conBoton(btn, async () => {
+  const op = CACHE.opItem;
+  const items = [...document.querySelectorAll('.itemF')].map(f => ({op, cliente: f.querySelector('.itCli').value, producto: f.querySelector('.itProd').value.trim(),
+    cantidad: Number(f.querySelector('.itCant').value.replace(/\D/g, ''))})).filter(x => x.producto || x.cantidad);
+  if (!items.length || items.some(x => !x.producto || !x.cantidad)) return toast('Cada producto necesita nombre y cantidad', 'alerta');
+  await q(sb.from('op_item').insert(items)); await resumirOP(op);
+  cerrarModal(); toast('Productos agregados'); vProduccion('plan');
+});
+ACC.quitarItem = async btn => {
+  if (Number(btn.dataset.n) <= 1) return toast('Es el único producto de la OP. Si no va, elimine o cierre la OP.', 'alerta');
+  if (!confirm('¿Quitar este producto de la OP ' + btn.dataset.op + '?')) return;
+  await q(sb.from('op_item').delete().eq('item_id', Number(btn.dataset.id))); await resumirOP(btn.dataset.op);
+  toast('Producto quitado'); vProduccion('plan');
+};
+ACC.cantItem = async btn => {
+  const v = prompt('Nueva cantidad', btn.dataset.c); if (v == null) return;
+  const n = Number(String(v).replace(/\D/g, '')); if (!n) return toast('Cantidad no válida', 'alerta');
+  await q(sb.from('op_item').update({cantidad: n}).eq('item_id', Number(btn.dataset.id))); await resumirOP(btn.dataset.op);
+  toast('Cantidad actualizada'); vProduccion('plan');
 };
 ACC.masItem = () => document.getElementById('opItems').insertAdjacentHTML('beforeend', filaItem());
 ACC.guardarOP = btn => conBoton(btn, async () => {
