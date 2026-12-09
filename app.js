@@ -731,12 +731,21 @@ async function vSecado(sub = 'remisiones') {
       return `<div class="tarjeta"><div style="display:flex;gap:10px;align-items:center"><div class="crece" style="flex:1"><b>${esc(x.horno)}</b>${x.consecutivo_carga_macondo ? ' · ' + esc(x.consecutivo_carga_macondo) : ''}<br>
       <span class="nota">Ingresó ${fechaHora(x.fecha_encendido)} · <b>${dias(x.fecha_encendido)} días</b> · ${x.carga_horno_detalle.length} estibas · ${num(tp)} pies</span></div>
       <div style="display:flex;flex-direction:column;gap:6px"><button class="boton chico" data-acc="apagarHorno" data-id="${x.carga_id}" data-h="${esc(x.horno)}">Terminó secado</button>
-      <button class="boton sec chico" data-acc="cambiarHorno" data-id="${x.carga_id}">${HORNOS.includes(x.horno) ? 'Cambiar horno' : 'Asignar horno'}</button></div></div>
+      <button class="boton sec chico" data-acc="cambiarHorno" data-id="${x.carga_id}">${HORNOS.includes(x.horno) ? 'Cambiar horno' : 'Asignar horno'}</button>
+      ${PERFIL.rol === 'ADMIN' ? `<button class="boton sec chico" data-acc="corregirCarga" data-id="${x.carga_id}" data-h="${esc(x.horno)}" data-e="${x.fecha_encendido}" data-a="">✏️ Fechas</button>` : ''}</div></div>
       <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700;color:var(--madera2)">Ver relación por espesor y largo</summary>
       <div style="margin-top:8px">${r.map(y => `<div style="border-top:1px solid var(--linea);padding:8px 0">
         <b>${esc(y.esp)} ${num(y.espesor, 2)}" × ${num(y.largo, 1)}'</b> · ${y.cods.length} estiba${y.cods.length > 1 ? 's' : ''} · <b>${num(y.pies)} pies</b>
         <div class="nota" style="margin-top:2px">${esc(y.cods.join(' · '))}</div></div>`).join('')}
       <div style="border-top:2px solid var(--madera2);padding:8px 0;font-weight:800">Total: ${x.carga_horno_detalle.length} estibas · ${num(tp)} pies</div></div></details></div>`; }).join('') || '<div class="aviso verde">No hay cámaras en secado.</div>');
+    if (PERFIL.rol === 'ADMIN') {
+      const desde = new Date(Date.now() - 45 * 864e5).toISOString();
+      const fin = await q(sb.from('carga_horno').select('carga_id,horno,consecutivo_carga_macondo,fecha_encendido,fecha_apagado,carga_horno_detalle(estiba(pies_humedos))')
+        .not('fecha_apagado', 'is', null).gte('fecha_apagado', desde).order('fecha_apagado', {ascending: false}));
+      $app.insertAdjacentHTML('beforeend', `<h3>Cargas terminadas (últimos 45 días)</h3><ul class="lista">${fin.map(x => `<li><div class="crece"><b>${esc(x.horno)}</b>${x.consecutivo_carga_macondo ? ' · ' + esc(x.consecutivo_carga_macondo) : ''}<br>
+        <span class="nota">Ingreso ${fechaHora(x.fecha_encendido)} → fin ${fechaHora(x.fecha_apagado)} · ${Math.round((new Date(x.fecha_apagado) - new Date(x.fecha_encendido)) / 864e5)} días · ${x.carga_horno_detalle.length} estibas · ${num(x.carga_horno_detalle.reduce((a, y) => a + Number(y.estiba.pies_humedos), 0))} pies</span></div>
+        <button class="boton sec chico" data-acc="corregirCarga" data-id="${x.carga_id}" data-h="${esc(x.horno)}" data-e="${x.fecha_encendido}" data-a="${x.fecha_apagado}">✏️ Fechas</button></li>`).join('') || '<li>Sin cargas terminadas</li>'}</ul>`);
+    }
     return;
   }
   const d = await q(sb.from('estiba').select('codigo,consecutivo_macondo,espesor_pulg,largo_pies,pies_humedos,especie(nombre)').eq('estado', 'SECA_MACONDO').order('codigo'));
@@ -786,6 +795,19 @@ ACC.guardarHorno = btn => conBoton(btn, async () => {
   if (!opcionVal('chHorno')) return toast('Escoja el horno', 'alerta');
   await rpc('fn_cambiar_camara', {p_carga: Number(btn.dataset.id), p_horno: opcionVal('chHorno')});
   cerrarModal(); toast('Horno asignado'); vSecado('hornos');
+});
+const aLocal = iso => { if (!iso) return ''; const d = new Date(iso); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
+ACC.corregirCarga = btn => abrirModal(`<h3>Corregir fechas · ${esc(btn.dataset.h)}</h3>
+  <label>Ingreso a horno</label><input id="ccEnc" type="datetime-local" value="${aLocal(btn.dataset.e)}">
+  ${btn.dataset.a ? `<label>Fin de secado (Macondo apagó)</label><input id="ccApa" type="datetime-local" value="${aLocal(btn.dataset.a)}">` : ''}
+  <label>Motivo de la corrección</label><input id="ccMot" placeholder="Ej.: Macondo apagó el 30-nov, se registró tarde">
+  <p class="nota">El ingreso no puede ser antes de la remisión a Macondo y el fin no puede ser después del primer despacho seco de esa carga. Todo cambio queda registrado.</p>
+  <button class="boton" data-acc="guardarCarga" data-id="${btn.dataset.id}">Guardar corrección</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
+ACC.guardarCarga = btn => conBoton(btn, async () => {
+  if (!val('ccMot')) return toast('Escriba el motivo de la corrección', 'alerta');
+  const apa = document.getElementById('ccApa');
+  const r = await rpc('fn_corregir_carga', {p_carga: Number(btn.dataset.id), p_encendido: aISO(val('ccEnc')), p_apagado: apa ? aISO(apa.value) : null, p_motivo: val('ccMot')});
+  cerrarModal(); toast(r); vSecado('hornos');
 });
 ACC.apagarHorno = el => abrirModal(`<h3>Fin de secado · ${esc(el.dataset.h)}</h3><label>Fecha y hora en que Macondo apagó / terminó (reportada)</label><input id="apFecha" type="datetime-local" value="${ahoraLocal()}">
   <button class="boton" data-acc="guardarApagado" data-id="${el.dataset.id}" data-h="${esc(el.dataset.h)}">Registrar fin de secado</button><button class="boton sec" data-acc="cerrar">Cancelar</button>`);
