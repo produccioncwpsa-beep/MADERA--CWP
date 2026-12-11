@@ -708,6 +708,7 @@ async function vSecado(sub = 'remisiones') {
   if (sub === 'horno') {
     const d = await q(sb.from('estiba').select('codigo,espesor_pulg,largo_pies,pies_humedos,especie(nombre)').eq('estado', 'EN_MACONDO').order('codigo'));
     $app.innerHTML = t + `<div class="tarjeta"><p class="nota">Con el reporte de Macondo: escriba la cámara de secado y marque los códigos que ingresaron (o escanéelos). Escriba al lado de cada una su código PKT de Macondo.</p>
+      <button class="boton sec" data-acc="exportarHumedoMacondo" style="margin-bottom:10px">⬇️ Exportar a Excel lo húmedo en Macondo</button>
       <label>Horno de Macondo</label>${opciones('hHorno', HORNOS, '')}
       <label>N.º de reporte Macondo (opcional)</label><input id="hCarga">
       <button class="boton azul" data-acc="escHorno" style="margin-bottom:10px">📷 Escanear o escribir código</button>
@@ -1228,6 +1229,25 @@ ACC.verSem = el => {
     `<li>${chip(x.semaforo)}<div class="crece"><b>${esc(x.codigo)}</b> · ${esc(x.especie)} ${num(x.espesor_pulg, 2)}" × ${num(x.largo_pies, 1)}'<br><span class="nota">${det(x)}</span></div></li>`).join('') || '<li>Nada</li>'}</ul>
     <button class="boton sec" data-acc="cerrar">Cerrar</button>`);
 };
+const cargarXLSX = async () => { if (!window.XLSX) await new Promise((ok, mal) => { const s = document.createElement('script'); s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js'; s.onload = ok; s.onerror = mal; document.head.appendChild(s); }); };
+ACC.exportarHumedoMacondo = btn => conBoton(btn, async () => {
+  await cargarXLSX();
+  const d = await todo('estiba', 'estiba_id,codigo,estado,espesor_pulg,largo_pies,num_tablas,pies_humedos,especie(nombre),remision_macondo_detalle(remision_macondo(consecutivo,fecha_despacho,fecha_firma))',
+    x => x.in('estado', ['EN_TRANSITO', 'EN_MACONDO']).order('codigo'));
+  if (!d.length) return toast('Macondo no tiene madera húmeda', 'alerta');
+  const filas = d.map(x => {
+    const r = (x.remision_macondo_detalle || []).map(y => y.remision_macondo).filter(Boolean).sort((a, b) => b.fecha_despacho.localeCompare(a.fecha_despacho))[0] || {};
+    return {'Código CWP': x.codigo, 'PKT Macondo': '', 'Especie': x.especie.nombre, 'Espesor (pulg)': Number(x.espesor_pulg), 'Largo (pies)': Number(x.largo_pies),
+      'Tablas': x.num_tablas, 'Pies': Number(x.pies_humedos), 'Remisión': r.consecutivo ?? '', 'Fecha remisión': r.fecha_despacho ? fecha(r.fecha_despacho) : '',
+      'Estado': x.estado === 'EN_MACONDO' ? 'Recibido por Macondo' : 'En camino (sin confirmar recibido)', 'Días en Macondo': r.fecha_despacho ? dias(r.fecha_despacho) : ''};
+  });
+  filas.push({'Código CWP': `TOTAL: ${d.length} estibas`, 'Pies': d.reduce((a, x) => a + Number(x.pies_humedos), 0), 'Tablas': d.reduce((a, x) => a + Number(x.num_tablas || 0), 0)});
+  const ws = XLSX.utils.json_to_sheet(filas);
+  ws['!cols'] = [14, 14, 9, 13, 12, 8, 9, 10, 15, 32, 15].map(w => ({wch: w}));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Húmedo en Macondo');
+  XLSX.writeFile(wb, `humedo_en_macondo_${hoyISO()}.xlsx`);
+  toast(`Excel descargado: ${d.length} estibas`);
+});
 ACC.exportar = btn => conBoton(btn, async () => {
   if (!window.XLSX) await new Promise((ok, mal) => { const s = document.createElement('script'); s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js'; s.onload = ok; s.onerror = mal; document.head.appendChild(s); });
   const hojas = [['Inventario', 'v_inventario'], ['Estibas', 'v_trazabilidad'], ['Bodega 9', 'v_saldo_b9'], ['Movimientos B9', 'movimiento_b9'],
